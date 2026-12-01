@@ -113,7 +113,14 @@ class SubscribeNotificationsRequest(BaseModel):
     country_code: str = "SN"
     lang: str = "fr"
     enabled: bool = True
-    topics: list[str] = ["ramadan", "shawwal", "dhul_hijjah", "monthly_hilal"]
+    topics: list[str] = [
+        "world_top5_hilal",
+        "sunset_observation_reminder",
+        "astronomical_conjunction",
+        "national_sentinel",
+        "weather_turbulence",
+        "white_days_full_moon",
+    ]
 
 
 def _offset(off, lon):
@@ -209,27 +216,50 @@ async def subscribe_notifications(req: SubscribeNotificationsRequest):
 async def notifications_feed(
     lang: Optional[str] = Query("fr"),
     date: Optional[str] = None,
+    country_code: str = Query("SN"),
+    city: str = Query("Dakar"),
+    lat: float = Query(14.6937),
+    lon: float = Query(-17.4441),
+    utc_offset: Optional[float] = None,
 ):
-    """Retourne les notifications scientifiques mondiales (Top 5 pays les plus favorables) pour les prochains grands croissants."""
+    """
+    Génère le catalogue complet des notifications scientifiques automatiques envoyées aux abonnés
+    (prêt pour Firebase Cloud Messaging / APNs sur Play Store & App Store) :
+      1. Top 5 mondial des pays les plus favorables (Ramadan, Aïd el-Fitr, Aïd el-Adha, Prochain Hilal)
+      2. Rappel d'observation 30 min avant le coucher du Soleil local (azimut + meilleur moment)
+      3. Alerte Conjonction astronomique (naissance de la Nouvelle Lune)
+      4. Alerte Point Sentinelle national du pays de l'abonné
+      5. Alerte Météo & Turbulence atmosphérique à l'horizon Ouest
+      6. Rappel Pleine Lune & Jours Blancs (Ayyam al-Bid — 13, 14, 15 du mois hégirien)
+    """
     d = _parse_date(date)
-    resolved_lang = astro.resolve_lang(lang)
-    # Calcule en parallèle le Top 5 mondial pour le Prochain Hilal, Ramadan (Soir 1 critique + Soir 2), Chawwal et Dhou al-Hijja
+    resolved_lang = astro.resolve_lang(lang, country_code)
+    is_en = resolved_lang == "en"
+    off = _offset(utc_offset, lon)
+
     targets = [
-        ("ramadan_j0", 9, 0),
-        ("ramadan_j1", 9, 1),
-        ("shawwal_j1", 10, 1),
-        ("dhul_hijjah_j1", 12, 1),
-        ("next_hilal", 0, 1),
+        ("ramadan_top5_j0", 9, 0),
+        ("ramadan_top5_j1", 9, 1),
+        ("shawwal_top5_j1", 10, 1),
+        ("dhul_hijjah_top5_j1", 12, 1),
+        ("next_hilal_top5", 0, 1),
     ]
-    results = await asyncio.gather(*(
-        asyncio.to_thread(astro.world_top5_analysis, d, hm_code, off_idx, resolved_lang)
-        for (_, hm_code, off_idx) in targets
-    ))
+    world_results, evening_rep, reg_scan = await asyncio.gather(
+        asyncio.gather(*(
+            asyncio.to_thread(astro.world_top5_analysis, d, hm_code, off_idx, resolved_lang)
+            for (_, hm_code, off_idx) in targets
+        )),
+        asyncio.to_thread(astro.evening_report, lat, lon, d, off, resolved_lang),
+        asyncio.to_thread(astro.scan_country_regions, country_code, d, 9, 1, resolved_lang),
+    )
+
     alerts = []
-    for (alert_id, hm_code, off_idx), res in zip(targets, results):
+    # 1. Notifications Top 5 Mondial (5 continents)
+    for (alert_id, hm_code, off_idx), res in zip(targets, world_results):
         notif = dict(res["notification"])
         notif.update({
             "id": alert_id,
+            "category": "world_top5_hilal",
             "hijri_month_code": hm_code,
             "day_offset": off_idx,
             "total_countries_scanned": res["total_countries_scanned"],
@@ -239,10 +269,114 @@ async def notifications_feed(
             "global_rule_text": res["global_rule_text"],
         })
         alerts.append(notif)
+
+    # 2. Rappel d'observation 30 min avant le coucher du Soleil local
+    sunset_str = evening_rep.get("sunset") or "18:30"
+    az = evening_rep.get("moon_azimuth_deg")
+    card = evening_rep.get("cardinal_direction") or ("W" if is_en else "O")
+    alerts.append({
+        "id": "sunset_reminder",
+        "category": "sunset_observation_reminder",
+        "level": evening_rep.get("badge_level", "maybe"),
+        "title": (
+            f"🌅 Observation Reminder • {city} (Sunset {sunset_str})"
+            if is_en else
+            f"🌅 Rappel d'observation • {city} (Coucher Soleil {sunset_str})"
+        ),
+        "body": (
+            f"Sunset in {city} at {sunset_str}. Look toward {card} (azimuth {az}°). {evening_rep.get('badge_text', '')}."
+            if is_en else
+            f"Coucher du Soleil à {city} à {sunset_str}. Regardez vers {card} (azimut {az}°). {evening_rep.get('badge_text', '')}."
+        ),
+        "date": d.isoformat(),
+    })
+
+    # 3. Alerte Conjonction astronomique (Nouvelle Lune)
+    next_nm = (evening_rep.get("next_new_moon") or "").replace("T", " at " if is_en else " à ")
+    alerts.append({
+        "id": "conjunction_alert",
+        "category": "astronomical_conjunction",
+        "level": "maybe",
+        "title": (
+            "🌑 Upcoming Astronomical Conjunction (New Moon)"
+            if is_en else
+            "🌑 Prochaine Conjonction Astronomique (Nouvelle Lune)"
+        ),
+        "body": (
+            f"Exact New Moon conjunction occurs on {next_nm}. Crescent sighting opens after sunset on the following evening."
+            if is_en else
+            f"La conjonction exacte aura lieu le {next_nm}. L'observation du nouveau croissant débutera dès le coucher du Soleil suivant."
+        ),
+        "date": d.isoformat(),
+    })
+
+    # 4. Alerte Point Sentinelle National (Pays de l'abonné)
+    sen = reg_scan.get("sentinel", {})
+    alerts.append({
+        "id": "national_sentinel",
+        "category": "national_sentinel",
+        "level": reg_scan.get("rule_level", "good"),
+        "title": (
+            f"🏆 National Sentinel ({reg_scan.get('country_name', '')}) • {reg_scan.get('hijri_target', '')}"
+            if is_en else
+            f"🏆 Point Sentinelle ({reg_scan.get('country_name', '')}) • {reg_scan.get('hijri_target', '')}"
+        ),
+        "body": (
+            f"Most favorable point: {sen.get('name', city)} ({sen.get('region', '')}) — {sen.get('verdict_text', '')} (Odeh V={sen.get('odeh_v', '—')})."
+            if is_en else
+            f"Point le plus favorable : {sen.get('name', city)} ({sen.get('region', '')}) — {sen.get('verdict_text', '')} (Odeh V={sen.get('odeh_v', '—')})."
+        ),
+        "date": reg_scan.get("date", d.isoformat()),
+    })
+
+    # 5. Alerte Météo & Turbulence d'horizon
+    alerts.append({
+        "id": "weather_turbulence",
+        "category": "weather_turbulence",
+        "level": "maybe" if (evening_rep.get("altitude_deg") or 0) < 6 else "good",
+        "title": (
+            f"🌪️ Sky & Horizon Turbulence • {city}"
+            if is_en else
+            f"🌪️ Ciel & Turbulence d'Horizon • {city}"
+        ),
+        "body": f"{evening_rep.get('turbulence_level', '')}. {evening_rep.get('turbulence_note', '')}",
+        "date": d.isoformat(),
+    })
+
+    # 6. Rappel Pleine Lune & Jours Blancs (Ayyam al-Bid : 13, 14, 15 du mois hégirien)
+    hy, hmo, hd = astro.hijri_from_date(d)
+    days_to_white = (13 - hd) if hd <= 13 else (30 - hd + 13)
+    white_start = d + dt.timedelta(days=days_to_white)
+    white_end = white_start + dt.timedelta(days=2)
+    alerts.append({
+        "id": "white_days_full_moon",
+        "category": "white_days_full_moon",
+        "level": "good",
+        "title": (
+            "🌕 White Days (Ayyam al-Bid) & Full Moon Reminder"
+            if is_en else
+            "🌕 Rappel Jours Blancs (Ayyam al-Bid) & Pleine Lune"
+        ),
+        "body": (
+            f"The 3 White Days (13th, 14th, 15th of the lunar month) run from {astro.fr_date(white_start, with_day=False, lang='en')} to {astro.fr_date(white_end, with_day=False, lang='en')}."
+            if is_en else
+            f"Les 3 Jours Blancs (13e, 14e et 15e jours du mois lunaire) auront lieu du {astro.fr_date(white_start, with_day=False, lang='fr')} au {astro.fr_date(white_end, with_day=False, lang='fr')}."
+        ),
+        "date": white_start.isoformat(),
+    })
+
     return {
         "lang": resolved_lang,
-        "total_countries_monitored": results[0]["total_countries_scanned"] if results else 195,
+        "total_countries_monitored": world_results[0]["total_countries_scanned"] if world_results else 195,
         "continents_count": 5,
+        "categories": [
+            "world_top5_hilal",
+            "sunset_observation_reminder",
+            "astronomical_conjunction",
+            "national_sentinel",
+            "weather_turbulence",
+            "white_days_full_moon",
+        ],
         "alerts": alerts,
     }
 

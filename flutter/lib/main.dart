@@ -470,15 +470,19 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   Future<void> _loadNotificationsFeed() async {
     setState(() => _loadingNotifFeed = true);
     try {
-      final res = await Api.notificationsFeed(lang: _lang, date: _date);
+      final res = await Api.notificationsFeed(lang: _lang, city: _city, date: _date);
       final alerts = ((res['alerts'] as List?) ?? []).cast<Map<String, dynamic>>();
       if (mounted) {
-        setState(() {
-          _notifFeed = alerts;
-          if (_notifSubscribed && alerts.isNotEmpty && _activePushBanner == null && _notifUnread) {
-            // Prépare l'alerte principale pour l'abonné
-          }
-        });
+        setState(() => _notifFeed = alerts);
+        // Déclenche automatiquement une notification système push discrète aux abonnés (1 fois par session)
+        if (_notifSubscribed && _notifUnread && alerts.isNotEmpty) {
+          _notifUnread = false;
+          Future.delayed(const Duration(milliseconds: 2200), () {
+            if (mounted && _stage == _AppStage.ready && _notifSubscribed && _activePushBanner == null) {
+              _triggerPushPreview(alerts.first);
+            }
+          });
+        }
       }
     } catch (_) {
     } finally {
@@ -1488,10 +1492,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         child: InkWell(
           borderRadius: BorderRadius.circular(18),
           onTap: () {
-            setState(() {
-              _activePushBanner = null;
-              _modal = _PhoneModal.notifications;
-            });
+            setState(() => _activePushBanner = null);
+            _switchTab(2);
           },
           child: Container(
             padding: const EdgeInsets.all(12),
@@ -1512,10 +1514,9 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                   height: 34,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: col.withOpacity(0.18),
-                    border: Border.all(color: col),
+                    gradient: const RadialGradient(colors: [Color(0xFFFFF4C2), kGoldDeep]),
                   ),
-                  child: Icon(Icons.notifications_active_rounded, color: col, size: 18),
+                  child: const Icon(Icons.nightlight_round, color: Color(0xFF14102A), size: 18),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
@@ -1524,19 +1525,23 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                     children: [
                       Row(
                         children: [
-                          Expanded(
-                            child: Text(
-                              (n['title'] as String?) ?? 'WeerWi Alert',
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(color: col, fontSize: 11.5, fontWeight: FontWeight.w900),
-                            ),
+                          Text(
+                            _tr('WeerWi • Maintenant', 'WeerWi • Now'),
+                            style: const TextStyle(color: Colors.white54, fontSize: 10, fontWeight: FontWeight.w700),
                           ),
+                          const Spacer(),
                           InkWell(
                             onTap: () => setState(() => _activePushBanner = null),
                             child: const Icon(Icons.cancel_rounded, color: Colors.white54, size: 16),
                           ),
                         ],
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        (n['title'] as String?) ?? 'WeerWi',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: col, fontSize: 11.5, fontWeight: FontWeight.w900),
                       ),
                       const SizedBox(height: 3),
                       Text(
@@ -2106,6 +2111,45 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               ],
             ),
           ),
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              color: Colors.white.withOpacity(0.05),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: Colors.white12),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  _notifSubscribed ? Icons.notifications_active_rounded : Icons.notifications_off_rounded,
+                  color: _notifSubscribed ? kGreen : Colors.white54,
+                  size: 18,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _tr('Notifications Push Abonnés', 'Subscriber Push Notifications'),
+                        style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700),
+                      ),
+                      Text(
+                        _tr('Top 5 mondial, Hilal, Météo, Jours Blancs', 'Global Top 5, Hilal, Weather, White Days'),
+                        style: const TextStyle(color: Colors.white54, fontSize: 10),
+                      ),
+                    ],
+                  ),
+                ),
+                Switch(
+                  value: _notifSubscribed,
+                  activeColor: kGreen,
+                  onChanged: _toggleNotificationSubscription,
+                ),
+              ],
+            ),
+          ),
           const SizedBox(height: 10),
           Row(
             children: [
@@ -2565,57 +2609,6 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            InkWell(
-              customBorder: const CircleBorder(),
-              onTap: () {
-                setState(() {
-                  _notifUnread = false;
-                  _modal = _PhoneModal.notifications;
-                });
-                if (_notifFeed.isEmpty) _loadNotificationsFeed();
-              },
-              child: Tooltip(
-                message: _tr('Alertes Hilal Mondiales (Top 5)', 'Global Hilal Alerts (Top 5)'),
-                child: SizedBox(
-                  width: 30,
-                  height: 30,
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      Container(
-                        width: 28,
-                        height: 28,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: Colors.white.withOpacity(0.08),
-                          border: Border.all(color: kGold.withOpacity(0.55)),
-                        ),
-                        child: Icon(
-                          _notifSubscribed ? Icons.notifications_active_rounded : Icons.notifications_off_rounded,
-                          size: 14,
-                          color: kGold,
-                        ),
-                      ),
-                      if (_notifUnread && _notifSubscribed)
-                        Positioned(
-                          right: 2,
-                          top: 2,
-                          child: Container(
-                            width: 8,
-                            height: 8,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: kRed,
-                              border: Border.all(color: const Color(0xFF0A0D22), width: 1.2),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(width: 4),
             _buildLangSwitchBadge(),
             const SizedBox(width: 4),
             if (_isGuest)
@@ -4042,7 +4035,6 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     final top5 = ((w?['top5'] as List?) ?? []).cast<Map<String, dynamic>>();
     final continents = ((w?['continents'] as List?) ?? []).cast<Map<String, dynamic>>();
     final evenings = ((w?['evenings'] as List?) ?? []).cast<Map<String, dynamic>>();
-    final notif = w?['notification'] as Map<String, dynamic>?;
 
     return Glass(
       accent: col,
@@ -4050,43 +4042,13 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: SectionTitle(
-                  _tr(
-                    'TOP 5 PAYS LES PLUS FAVORABLES AU MONDE • 5 CONTINENTS',
-                    'TOP 5 MOST FAVORABLE COUNTRIES WORLDWIDE • 5 CONTINENTS',
-                  ),
-                  icon: Icons.public_rounded,
-                  color: kGold,
-                ),
-              ),
-              if (notif != null)
-                InkWell(
-                  borderRadius: BorderRadius.circular(14),
-                  onTap: () => _triggerPushPreview(notif),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: kGold.withOpacity(0.18),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: kGold.withOpacity(0.65)),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.notifications_active_rounded, size: 12, color: kGold),
-                        const SizedBox(width: 4),
-                        Text(
-                          _tr('Notifier', 'Notify'),
-                          style: const TextStyle(color: kGold, fontSize: 10.5, fontWeight: FontWeight.w900),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-            ],
+          SectionTitle(
+            _tr(
+              'TOP 5 PAYS LES PLUS FAVORABLES AU MONDE • 5 CONTINENTS',
+              'TOP 5 MOST FAVORABLE COUNTRIES WORLDWIDE • 5 CONTINENTS',
+            ),
+            icon: Icons.public_rounded,
+            color: kGold,
           ),
           const SizedBox(height: 10),
           if (evenings.isNotEmpty) ...[

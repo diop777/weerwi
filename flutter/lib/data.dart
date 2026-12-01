@@ -367,10 +367,18 @@ class Api {
 
   static Future<Map<String, dynamic>> notificationsFeed({
     required String lang,
+    City? city,
     DateTime? date,
   }) async {
     final q = <String, String>{'lang': lang};
     if (date != null) q['date'] = isoDate(date);
+    if (city != null) {
+      q['country_code'] = city.countryCode;
+      q['city'] = city.name;
+      q['lat'] = '${city.lat}';
+      q['lon'] = '${city.lon}';
+      q['utc_offset'] = '${city.tz}';
+    }
     final r = await http.get(buildUri('/notifications/feed', q)).timeout(const Duration(seconds: 60));
     return _decode(r);
   }
