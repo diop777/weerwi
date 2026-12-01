@@ -37,7 +37,7 @@ class WeerWiApp extends StatelessWidget {
 
 enum _AppStage { login, verifyOtp, locationPermission, ready }
 
-enum _PhoneModal { none, dialPicker, profile, bulletin, guestRestriction }
+enum _PhoneModal { none, dialPicker, langPicker, profile, bulletin, guestRestriction }
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -74,24 +74,29 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   Widget _buildLangSwitchBadge() {
     return InkWell(
       borderRadius: BorderRadius.circular(18),
-      onTap: () => _setLanguage(_isEn ? 'fr' : 'en'),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-        decoration: BoxDecoration(
-          color: Colors.white.withOpacity(0.08),
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: kCyan.withOpacity(0.55)),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.translate_rounded, size: 12, color: kCyan),
-            const SizedBox(width: 4),
-            Text(
-              _isEn ? 'EN' : 'FR',
-              style: const TextStyle(color: kCyan, fontSize: 10.5, fontWeight: FontWeight.w900),
-            ),
-          ],
+      onTap: () => setState(() => _modal = _PhoneModal.langPicker),
+      child: Tooltip(
+        message: _tr('Choisir la langue', 'Select language'),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+          decoration: BoxDecoration(
+            color: Colors.white.withOpacity(0.08),
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: kCyan.withOpacity(0.55)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.translate_rounded, size: 12, color: kCyan),
+              const SizedBox(width: 3),
+              Text(
+                _isEn ? 'EN' : 'FR',
+                style: const TextStyle(color: kCyan, fontSize: 10.5, fontWeight: FontWeight.w900),
+              ),
+              const SizedBox(width: 1),
+              const Icon(Icons.expand_more_rounded, size: 13, color: kCyan),
+            ],
+          ),
         ),
       ),
     );
@@ -1114,8 +1119,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                       icon: const Icon(Icons.explore_outlined, size: 15, color: Colors.white70),
                       label: Text(
                         _tr(
-                          'Continuer sans créer de compte (Mode Invité)',
-                          'Continue without an account (Guest Mode)',
+                          'Continuer sans créer de compte',
+                          'Continue without creating an account',
                         ),
                         style: const TextStyle(
                           color: Colors.white70,
@@ -1385,6 +1390,9 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       case _PhoneModal.dialPicker:
         content = _buildDialPickerModalCard();
         break;
+      case _PhoneModal.langPicker:
+        content = _buildLangPickerModalCard();
+        break;
       case _PhoneModal.profile:
         content = _buildProfileModalCard();
         break;
@@ -1413,6 +1421,101 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildLangPickerModalCard() {
+    const languages = [
+      ('fr', '🇫🇷', 'Français', 'FR'),
+      ('en', '🇬🇧', 'English', 'EN'),
+    ];
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: const Color(0xFF101432),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: kCyan.withOpacity(0.5), width: 1.4),
+        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.6), blurRadius: 24)],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.translate_rounded, color: kCyan, size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  _tr('Sélectionner la langue', 'Select Language'),
+                  style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w900),
+                ),
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                onPressed: () => setState(() => _modal = _PhoneModal.none),
+                icon: const Icon(Icons.cancel_rounded, color: Colors.white70, size: 20),
+              ),
+            ],
+          ),
+          const Divider(height: 12, color: Colors.white12),
+          ...languages.map((item) {
+            final sel = _lang == item.$1;
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: () {
+                  setState(() => _modal = _PhoneModal.none);
+                  _setLanguage(item.$1);
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(14),
+                    color: sel ? kCyan.withOpacity(0.16) : Colors.white.withOpacity(0.04),
+                    border: Border.all(color: sel ? kCyan : Colors.white12, width: sel ? 1.4 : 1),
+                  ),
+                  child: Row(
+                    children: [
+                      Text(item.$2, style: const TextStyle(fontSize: 20)),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          item.$3,
+                          style: TextStyle(
+                            color: sel ? kCyan : Colors.white,
+                            fontWeight: sel ? FontWeight.w900 : FontWeight.w600,
+                            fontSize: 14,
+                          ),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: sel ? kCyan.withOpacity(0.22) : Colors.white.withOpacity(0.08),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          item.$4,
+                          style: TextStyle(
+                            color: sel ? kCyan : Colors.white70,
+                            fontWeight: FontWeight.w900,
+                            fontSize: 11,
+                          ),
+                        ),
+                      ),
+                      if (sel) ...[
+                        const SizedBox(width: 8),
+                        const Icon(Icons.check_circle_rounded, color: kCyan, size: 18),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            );
+          }),
+        ],
       ),
     );
   }
@@ -2000,16 +2103,16 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     return Row(
       children: [
         Container(
-          width: 40,
-          height: 40,
+          width: 38,
+          height: 38,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
             gradient: const RadialGradient(colors: [Color(0xFFFFF4C2), kGoldDeep]),
             boxShadow: [BoxShadow(color: kGold.withOpacity(0.55), blurRadius: 16, spreadRadius: 1)],
           ),
-          child: const Icon(Icons.nightlight_round, color: Color(0xFF14102A), size: 22),
+          child: const Icon(Icons.nightlight_round, color: Color(0xFF14102A), size: 21),
         ),
-        const SizedBox(width: 10),
+        const SizedBox(width: 8),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -2018,87 +2121,95 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                 shaderCallback: (b) => const LinearGradient(colors: [kGold, Colors.white, kCyan]).createShader(b),
                 child: const Text(
                   'WeerWi',
-                  style: TextStyle(fontSize: 23, fontWeight: FontWeight.w900, color: Colors.white, letterSpacing: 2),
+                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: Colors.white, letterSpacing: 1.8),
                 ),
               ),
               Text(
-                '${_city.flag} ${_tr('Observatoire national', 'National Observatory')} • $_countryLabel',
-                style: const TextStyle(color: Colors.white60, fontSize: 11),
+                '${_city.flag} ${_tr('Observatoire', 'Observatory')} • $_countryLabel',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.white60, fontSize: 10.5),
               ),
             ],
           ),
         ),
-        _buildLangSwitchBadge(),
         const SizedBox(width: 6),
-        if (_isGuest)
-          InkWell(
-            borderRadius: BorderRadius.circular(20),
-            onTap: () => setState(() => _stage = _AppStage.login),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(
-                color: Colors.white.withOpacity(0.07),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _buildLangSwitchBadge(),
+            const SizedBox(width: 4),
+            if (_isGuest)
+              InkWell(
                 borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: kGold.withOpacity(0.55)),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.person_add_alt_1_rounded, size: 14, color: kGold),
-                  const SizedBox(width: 5),
-                  Text(
-                    _tr('Invité • Connexion', 'Guest • Sign In'),
-                    style: const TextStyle(color: kGold, fontSize: 10.5, fontWeight: FontWeight.w800),
+                onTap: () => setState(() => _stage = _AppStage.login),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.07),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: kGold.withOpacity(0.55)),
                   ),
-                ],
-              ),
-            ),
-          )
-        else
-          InkWell(
-            customBorder: const CircleBorder(),
-            onTap: () => setState(() => _modal = _PhoneModal.profile),
-            child: Tooltip(
-              message: _tr('Mon profil', 'My Profile'),
-              child: SizedBox(
-                width: 40,
-                height: 40,
-                child: Stack(
-                  children: [
-                    Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        gradient: const LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [Color(0xFF22295A), Color(0xFF121636)],
-                        ),
-                        border: Border.all(color: kGold.withOpacity(0.55), width: 1.4),
-                        boxShadow: [BoxShadow(color: kGold.withOpacity(0.18), blurRadius: 12)],
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.person_add_alt_1_rounded, size: 13, color: kGold),
+                      const SizedBox(width: 4),
+                      Text(
+                        _tr('Connexion', 'Sign In'),
+                        style: const TextStyle(color: kGold, fontSize: 10.5, fontWeight: FontWeight.w800),
                       ),
-                      child: const Icon(Icons.person_rounded, color: kGold, size: 20),
-                    ),
-                    Positioned(
-                      right: 1,
-                      bottom: 1,
-                      child: Container(
-                        width: 11,
-                        height: 11,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: kGreen,
-                          border: Border.all(color: const Color(0xFF0A0D22), width: 2),
-                          boxShadow: [BoxShadow(color: kGreen.withOpacity(0.8), blurRadius: 6)],
+                    ],
+                  ),
+                ),
+              )
+            else
+              InkWell(
+                customBorder: const CircleBorder(),
+                onTap: () => setState(() => _modal = _PhoneModal.profile),
+                child: Tooltip(
+                  message: _tr('Mon profil', 'My Profile'),
+                  child: SizedBox(
+                    width: 38,
+                    height: 38,
+                    child: Stack(
+                      children: [
+                        Container(
+                          width: 38,
+                          height: 38,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: const LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [Color(0xFF22295A), Color(0xFF121636)],
+                            ),
+                            border: Border.all(color: kGold.withOpacity(0.55), width: 1.4),
+                            boxShadow: [BoxShadow(color: kGold.withOpacity(0.18), blurRadius: 12)],
+                          ),
+                          child: const Icon(Icons.person_rounded, color: kGold, size: 19),
                         ),
-                      ),
+                        Positioned(
+                          right: 1,
+                          bottom: 1,
+                          child: Container(
+                            width: 11,
+                            height: 11,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: kGreen,
+                              border: Border.all(color: const Color(0xFF0A0D22), width: 2),
+                              boxShadow: [BoxShadow(color: kGreen.withOpacity(0.8), blurRadius: 6)],
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
               ),
-            ),
-          ),
+          ],
+        ),
       ],
     );
   }
