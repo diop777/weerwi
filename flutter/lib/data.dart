@@ -4,60 +4,79 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
 
 class DialCountry {
-  final String code; // ex: SN, ML, GM
+  final String code; // ex: SN, FR, US, SA, AU
   final String name;
   final String nameEn;
   final String flag;
   final String dial; // ex: +221
-  const DialCountry(this.code, this.name, this.flag, this.dial, [this.nameEn = '']);
+  final String continent; // AF, EU, AS, AM, OC
+  final String lang; // fr or en
+  const DialCountry(
+    this.code,
+    this.name,
+    this.flag,
+    this.dial, [
+    this.nameEn = '',
+    this.continent = 'AF',
+    this.lang = 'fr',
+  ]);
 
-  String label(String lang) => (lang == 'en' && nameEn.isNotEmpty) ? nameEn : name;
+  String label(String uiLang) => (uiLang == 'en' && nameEn.isNotEmpty) ? nameEn : name;
+
+  factory DialCountry.fromJson(Map<String, dynamic> j) {
+    return DialCountry(
+      (j['code'] as String?) ?? 'SN',
+      (j['name'] as String?) ?? 'Sénégal',
+      (j['flag'] as String?) ?? '🌍',
+      (j['dial'] as String?) ?? '+221',
+      (j['name_en'] as String?) ?? (j['name'] as String?) ?? '',
+      (j['continent'] as String?) ?? 'AF',
+      (j['lang'] as String?) ?? 'fr',
+    );
+  }
 }
 
-bool isAnglophoneCountry(String code) {
-  const anglophone = {'GM', 'GH', 'NG', 'SL', 'LR'};
-  return anglophone.contains(code.toUpperCase());
-}
+/// Pays francophones officiels dans le monde (tous les autres basculent automatiquement en anglais)
+const Set<String> kFrancophoneCountries = {
+  'SN', 'ML', 'MR', 'GN', 'CI', 'BF', 'NE', 'TG', 'BJ', 'GW', 'CV',
+  'MA', 'DZ', 'TN', 'TD', 'CM', 'CF', 'GA', 'GQ', 'CG', 'CD', 'ST',
+  'MG', 'KM', 'MU', 'SC', 'DJ', 'RW', 'BI',
+  'FR', 'BE', 'LU', 'CH', 'AD', 'MC',
+  'LB', 'CA', 'HT', 'VU',
+};
+
+bool isAnglophoneCountry(String code) => !kFrancophoneCountries.contains(code.toUpperCase());
 
 String langForCountry(String code) => isAnglophoneCountry(code) ? 'en' : 'fr';
 
-const Map<String, String> kCountryNamesFr = {
-  'SN': 'Sénégal',
-  'ML': 'Mali',
-  'GM': 'Gambie',
-  'MR': 'Mauritanie',
-  'GN': 'Guinée',
-  'CI': "Côte d'Ivoire",
-  'BF': 'Burkina Faso',
-  'NE': 'Niger',
-  'TG': 'Togo',
-  'BJ': 'Bénin',
-  'GW': 'Guinée-Bissau',
-  'CV': 'Cap-Vert',
-  'GH': 'Ghana',
-  'NG': 'Nigeria',
-  'SL': 'Sierra Leone',
-  'LR': 'Liberia',
+final Map<String, String> kCountryNamesFr = {
+  'SN': 'Sénégal', 'ML': 'Mali', 'GM': 'Gambie', 'MR': 'Mauritanie', 'GN': 'Guinée',
+  'CI': "Côte d'Ivoire", 'BF': 'Burkina Faso', 'NE': 'Niger', 'TG': 'Togo', 'BJ': 'Bénin',
+  'GW': 'Guinée-Bissau', 'CV': 'Cap-Vert', 'GH': 'Ghana', 'NG': 'Nigeria', 'SL': 'Sierra Leone', 'LR': 'Liberia',
+  'MA': 'Maroc', 'DZ': 'Algérie', 'TN': 'Tunisie', 'EG': 'Égypte', 'ZA': 'Afrique du Sud',
+  'FR': 'France', 'GB': 'Royaume-Uni', 'ES': 'Espagne', 'DE': 'Allemagne', 'IT': 'Italie', 'BE': 'Belgique', 'CH': 'Suisse',
+  'SA': 'Arabie saoudite', 'AE': 'Émirats arabes unis', 'TR': 'Turquie', 'ID': 'Indonésie', 'PK': 'Pakistan', 'IN': 'Inde', 'MY': 'Malaisie',
+  'US': 'États-Unis', 'CA': 'Canada', 'MX': 'Mexique', 'BR': 'Brésil', 'AR': 'Argentine', 'CL': 'Chili',
+  'AU': 'Australie', 'NZ': 'Nouvelle-Zélande',
 };
 
-const Map<String, String> kCountryNamesEn = {
-  'SN': 'Senegal',
-  'ML': 'Mali',
-  'GM': 'Gambia',
-  'MR': 'Mauritania',
-  'GN': 'Guinea',
-  'CI': 'Ivory Coast',
-  'BF': 'Burkina Faso',
-  'NE': 'Niger',
-  'TG': 'Togo',
-  'BJ': 'Benin',
-  'GW': 'Guinea-Bissau',
-  'CV': 'Cape Verde',
-  'GH': 'Ghana',
-  'NG': 'Nigeria',
-  'SL': 'Sierra Leone',
-  'LR': 'Liberia',
+final Map<String, String> kCountryNamesEn = {
+  'SN': 'Senegal', 'ML': 'Mali', 'GM': 'Gambia', 'MR': 'Mauritania', 'GN': 'Guinea',
+  'CI': 'Ivory Coast', 'BF': 'Burkina Faso', 'NE': 'Niger', 'TG': 'Togo', 'BJ': 'Benin',
+  'GW': 'Guinea-Bissau', 'CV': 'Cape Verde', 'GH': 'Ghana', 'NG': 'Nigeria', 'SL': 'Sierra Leone', 'LR': 'Liberia',
+  'MA': 'Morocco', 'DZ': 'Algeria', 'TN': 'Tunisia', 'EG': 'Egypt', 'ZA': 'South Africa',
+  'FR': 'France', 'GB': 'United Kingdom', 'ES': 'Spain', 'DE': 'Germany', 'IT': 'Italy', 'BE': 'Belgium', 'CH': 'Switzerland',
+  'SA': 'Saudi Arabia', 'AE': 'United Arab Emirates', 'TR': 'Turkey', 'ID': 'Indonesia', 'PK': 'Pakistan', 'IN': 'India', 'MY': 'Malaysia',
+  'US': 'United States', 'CA': 'Canada', 'MX': 'Mexico', 'BR': 'Brazil', 'AR': 'Argentina', 'CL': 'Chile',
+  'AU': 'Australia', 'NZ': 'New Zealand',
 };
+
+void registerWorldCountries(List<DialCountry> list) {
+  for (final c in list) {
+    kCountryNamesFr[c.code.toUpperCase()] = c.name;
+    kCountryNamesEn[c.code.toUpperCase()] = c.nameEn.isNotEmpty ? c.nameEn : c.name;
+  }
+}
 
 String localizedCountryName(String code, String fallback, String lang) {
   final c = code.toUpperCase();
@@ -65,24 +84,39 @@ String localizedCountryName(String code, String fallback, String lang) {
   return kCountryNamesFr[c] ?? fallback;
 }
 
-/// Tous les pays d'Afrique de l'Ouest (CEDEAO + Mauritanie) pour le sélecteur d'indicatif téléphonique
+/// Liste initiale de repli (les 195 pays complets des 5 continents sont chargés dynamiquement depuis /countries)
 const List<DialCountry> kWestAfricaDialCodes = [
-  DialCountry('SN', 'Sénégal', '🇸🇳', '+221', 'Senegal'),
-  DialCountry('ML', 'Mali', '🇲🇱', '+223', 'Mali'),
-  DialCountry('GM', 'Gambie', '🇬🇲', '+220', 'Gambia'),
-  DialCountry('MR', 'Mauritanie', '🇲🇷', '+222', 'Mauritania'),
-  DialCountry('GN', 'Guinée', '🇬🇳', '+224', 'Guinea'),
-  DialCountry('CI', "Côte d'Ivoire", '🇨🇮', '+225', 'Ivory Coast'),
-  DialCountry('BF', 'Burkina Faso', '🇧🇫', '+226', 'Burkina Faso'),
-  DialCountry('NE', 'Niger', '🇳🇪', '+227', 'Niger'),
-  DialCountry('TG', 'Togo', '🇹🇬', '+228', 'Togo'),
-  DialCountry('BJ', 'Bénin', '🇧🇯', '+229', 'Benin'),
-  DialCountry('GW', 'Guinée-Bissau', '🇬🇼', '+245', 'Guinea-Bissau'),
-  DialCountry('CV', 'Cap-Vert', '🇨🇻', '+238', 'Cape Verde'),
-  DialCountry('GH', 'Ghana', '🇬🇭', '+233', 'Ghana'),
-  DialCountry('NG', 'Nigeria', '🇳🇬', '+234', 'Nigeria'),
-  DialCountry('SL', 'Sierra Leone', '🇸🇱', '+232', 'Sierra Leone'),
-  DialCountry('LR', 'Liberia', '🇱🇷', '+231', 'Liberia'),
+  DialCountry('SN', 'Sénégal', '🇸🇳', '+221', 'Senegal', 'AF', 'fr'),
+  DialCountry('ML', 'Mali', '🇲🇱', '+223', 'Mali', 'AF', 'fr'),
+  DialCountry('GM', 'Gambie', '🇬🇲', '+220', 'Gambia', 'AF', 'en'),
+  DialCountry('MR', 'Mauritanie', '🇲🇷', '+222', 'Mauritania', 'AF', 'fr'),
+  DialCountry('GN', 'Guinée', '🇬🇳', '+224', 'Guinea', 'AF', 'fr'),
+  DialCountry('CI', "Côte d'Ivoire", '🇨🇮', '+225', 'Ivory Coast', 'AF', 'fr'),
+  DialCountry('BF', 'Burkina Faso', '🇧🇫', '+226', 'Burkina Faso', 'AF', 'fr'),
+  DialCountry('NE', 'Niger', '🇳🇪', '+227', 'Niger', 'AF', 'fr'),
+  DialCountry('TG', 'Togo', '🇹🇬', '+228', 'Togo', 'AF', 'fr'),
+  DialCountry('BJ', 'Bénin', '🇧🇯', '+229', 'Benin', 'AF', 'fr'),
+  DialCountry('MA', 'Maroc', '🇲🇦', '+212', 'Morocco', 'AF', 'fr'),
+  DialCountry('DZ', 'Algérie', '🇩🇿', '+213', 'Algeria', 'AF', 'fr'),
+  DialCountry('TN', 'Tunisie', '🇹🇳', '+216', 'Tunisia', 'AF', 'fr'),
+  DialCountry('EG', 'Égypte', '🇪🇬', '+20', 'Egypt', 'AF', 'en'),
+  DialCountry('GH', 'Ghana', '🇬🇭', '+233', 'Ghana', 'AF', 'en'),
+  DialCountry('NG', 'Nigeria', '🇳🇬', '+234', 'Nigeria', 'AF', 'en'),
+  DialCountry('ZA', 'Afrique du Sud', '🇿🇦', '+27', 'South Africa', 'AF', 'en'),
+  DialCountry('FR', 'France', '🇫🇷', '+33', 'France', 'EU', 'fr'),
+  DialCountry('GB', 'Royaume-Uni', '🇬🇧', '+44', 'United Kingdom', 'EU', 'en'),
+  DialCountry('ES', 'Espagne', '🇪🇸', '+34', 'Spain', 'EU', 'en'),
+  DialCountry('DE', 'Allemagne', '🇩🇪', '+49', 'Germany', 'EU', 'en'),
+  DialCountry('SA', 'Arabie saoudite', '🇸🇦', '+966', 'Saudi Arabia', 'AS', 'en'),
+  DialCountry('TR', 'Turquie', '🇹🇷', '+90', 'Turkey', 'AS', 'en'),
+  DialCountry('ID', 'Indonésie', '🇮🇩', '+62', 'Indonesia', 'AS', 'en'),
+  DialCountry('PK', 'Pakistan', '🇵🇰', '+92', 'Pakistan', 'AS', 'en'),
+  DialCountry('US', 'États-Unis', '🇺🇸', '+1', 'United States', 'AM', 'en'),
+  DialCountry('CA', 'Canada', '🇨🇦', '+1', 'Canada', 'AM', 'fr'),
+  DialCountry('MX', 'Mexique', '🇲🇽', '+52', 'Mexico', 'AM', 'en'),
+  DialCountry('BR', 'Brésil', '🇧🇷', '+55', 'Brazil', 'AM', 'en'),
+  DialCountry('AU', 'Australie', '🇦🇺', '+61', 'Australia', 'OC', 'en'),
+  DialCountry('NZ', 'Nouvelle-Zélande', '🇳🇿', '+64', 'New Zealand', 'OC', 'en'),
 ];
 
 class City {
@@ -169,6 +203,15 @@ class Api {
       throw Exception('HTTP ${r.statusCode}');
     }
     return jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>;
+  }
+
+  static Future<List<DialCountry>> countries() async {
+    final r = await http.get(buildUri('/countries')).timeout(const Duration(seconds: 20));
+    if (r.statusCode != 200) throw Exception('HTTP ${r.statusCode}');
+    final raw = (jsonDecode(utf8.decode(r.bodyBytes)) as List).cast<Map<String, dynamic>>();
+    final list = raw.map(DialCountry.fromJson).toList();
+    registerWorldCountries(list);
+    return list;
   }
 
   static Future<Map<String, dynamic>> sendOtp({
@@ -281,6 +324,54 @@ class Api {
           'lang': lang,
         }))
         .timeout(const Duration(seconds: 60));
+    return _decode(r);
+  }
+
+  static Future<Map<String, dynamic>> worldTop5({
+    required DateTime date,
+    required int hijriMonth,
+    required int dayOffset,
+    String lang = 'fr',
+  }) async {
+    final r = await http
+        .get(buildUri('/world-top5', {
+          'date': isoDate(date),
+          'hijri_month': '$hijriMonth',
+          'day_offset': '$dayOffset',
+          'lang': lang,
+        }))
+        .timeout(const Duration(seconds: 60));
+    return _decode(r);
+  }
+
+  static Future<Map<String, dynamic>> subscribeNotifications({
+    required String subscriberId,
+    required String countryCode,
+    required String lang,
+    required bool enabled,
+  }) async {
+    final r = await http
+        .post(
+          buildUri('/notifications/subscribe'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'subscriber_id': subscriberId,
+            'country_code': countryCode,
+            'lang': lang,
+            'enabled': enabled,
+          }),
+        )
+        .timeout(const Duration(seconds: 20));
+    return _decode(r);
+  }
+
+  static Future<Map<String, dynamic>> notificationsFeed({
+    required String lang,
+    DateTime? date,
+  }) async {
+    final q = <String, String>{'lang': lang};
+    if (date != null) q['date'] = isoDate(date);
+    final r = await http.get(buildUri('/notifications/feed', q)).timeout(const Duration(seconds: 60));
     return _decode(r);
   }
 

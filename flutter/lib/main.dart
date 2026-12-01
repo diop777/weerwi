@@ -37,7 +37,7 @@ class WeerWiApp extends StatelessWidget {
 
 enum _AppStage { login, verifyOtp, locationPermission, ready }
 
-enum _PhoneModal { none, dialPicker, langPicker, profile, bulletin, guestRestriction }
+enum _PhoneModal { none, dialPicker, langPicker, notifications, profile, bulletin, guestRestriction }
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -108,7 +108,21 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   final TextEditingController _emailCtrl = TextEditingController();
   final TextEditingController _passCtrl = TextEditingController();
   final TextEditingController _otpCtrl = TextEditingController();
+  final TextEditingController _countrySearchCtrl = TextEditingController();
   final ScrollController _mainScrollCtrl = ScrollController();
+
+  List<DialCountry> _worldCountries = kWestAfricaDialCodes;
+  String _continentFilter = 'ALL';
+
+  // État Étude Scientifique Mondiale (Top 5 Pays & 5 Continents) & Notifications Abonnés
+  int _worldDayOffset = 0;
+  Map<String, dynamic>? _worldTop5Data;
+  bool _loadingWorldTop5 = false;
+  bool _notifSubscribed = true;
+  bool _notifUnread = true;
+  List<Map<String, dynamic>> _notifFeed = [];
+  bool _loadingNotifFeed = false;
+  Map<String, dynamic>? _activePushBanner;
 
   String? _authIdentity;
   String? _userFullName;
@@ -165,6 +179,16 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     _pulse = AnimationController(vsync: this, duration: const Duration(milliseconds: 1800))
       ..repeat(reverse: true);
     _marqueeCtrl = AnimationController(vsync: this, duration: const Duration(seconds: 16))..repeat();
+    _loadWorldCountries();
+  }
+
+  Future<void> _loadWorldCountries() async {
+    try {
+      final list = await Api.countries();
+      if (mounted && list.isNotEmpty) {
+        setState(() => _worldCountries = list);
+      }
+    } catch (_) {}
   }
 
   @override
@@ -175,6 +199,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     _emailCtrl.dispose();
     _passCtrl.dispose();
     _otpCtrl.dispose();
+    _countrySearchCtrl.dispose();
     _mainScrollCtrl.dispose();
     _float.dispose();
     _orbit.dispose();
@@ -420,6 +445,70 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     _loadMonth();
     _loadHilal();
     _loadRegions();
+    _loadWorldTop5();
+    _loadNotificationsFeed();
+  }
+
+  Future<void> _loadWorldTop5() async {
+    setState(() => _loadingWorldTop5 = true);
+    try {
+      final res = await Api.worldTop5(
+        date: _date,
+        hijriMonth: _targetHijriMonth,
+        dayOffset: _worldDayOffset,
+        lang: _lang,
+      );
+      if (mounted) {
+        setState(() => _worldTop5Data = res);
+      }
+    } catch (_) {
+    } finally {
+      if (mounted) setState(() => _loadingWorldTop5 = false);
+    }
+  }
+
+  Future<void> _loadNotificationsFeed() async {
+    setState(() => _loadingNotifFeed = true);
+    try {
+      final res = await Api.notificationsFeed(lang: _lang, date: _date);
+      final alerts = ((res['alerts'] as List?) ?? []).cast<Map<String, dynamic>>();
+      if (mounted) {
+        setState(() {
+          _notifFeed = alerts;
+          if (_notifSubscribed && alerts.isNotEmpty && _activePushBanner == null && _notifUnread) {
+            // Prépare l'alerte principale pour l'abonné
+          }
+        });
+      }
+    } catch (_) {
+    } finally {
+      if (mounted) setState(() => _loadingNotifFeed = false);
+    }
+  }
+
+  Future<void> _toggleNotificationSubscription(bool value) async {
+    setState(() => _notifSubscribed = value);
+    try {
+      await Api.subscribeNotifications(
+        subscriberId: _authIdentity ?? 'device_${_city.countryCode}',
+        countryCode: _city.countryCode,
+        lang: _lang,
+        enabled: value,
+      );
+    } catch (_) {}
+  }
+
+  void _triggerPushPreview(Map<String, dynamic> notif) {
+    setState(() {
+      _activePushBanner = notif;
+      _notifUnread = false;
+      _modal = _PhoneModal.none;
+    });
+    Future.delayed(const Duration(seconds: 7), () {
+      if (mounted && _activePushBanner == notif) {
+        setState(() => _activePushBanner = null);
+      }
+    });
   }
 
   Future<void> _loadEvening() async {
@@ -556,6 +645,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                       : Stack(
                           children: [
                             _buildStageContent(inPhone: false),
+                            if (_activePushBanner != null) _buildPushNotificationBanner(),
                             if (_modal != _PhoneModal.none) _buildInScreenModalOverlay(),
                           ],
                         ),
@@ -693,6 +783,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                               child: Stack(
                                 children: [
                                   _buildStageContent(inPhone: true),
+                                  if (_activePushBanner != null) _buildPushNotificationBanner(),
                                   if (_modal != _PhoneModal.none) _buildInScreenModalOverlay(),
                                 ],
                               ),
@@ -1383,6 +1474,88 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     );
   }
 
+  // ═══════════════════════════ BANNIÈRE NOTIFICATION PUSH ABONNÉS ═══════════════════════════
+  Widget _buildPushNotificationBanner() {
+    final n = _activePushBanner;
+    if (n == null) return const SizedBox.shrink();
+    final col = levelColor(n['level'] as String?);
+    return Positioned(
+      top: 8,
+      left: 10,
+      right: 10,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: () {
+            setState(() {
+              _activePushBanner = null;
+              _modal = _PhoneModal.notifications;
+            });
+          },
+          child: Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: const Color(0xFF10173A).withOpacity(0.97),
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: col.withOpacity(0.85), width: 1.4),
+              boxShadow: [
+                BoxShadow(color: Colors.black.withOpacity(0.65), blurRadius: 20, offset: const Offset(0, 6)),
+                BoxShadow(color: col.withOpacity(0.25), blurRadius: 16),
+              ],
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: col.withOpacity(0.18),
+                    border: Border.all(color: col),
+                  ),
+                  child: Icon(Icons.notifications_active_rounded, color: col, size: 18),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              (n['title'] as String?) ?? 'WeerWi Alert',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: col, fontSize: 11.5, fontWeight: FontWeight.w900),
+                            ),
+                          ),
+                          InkWell(
+                            onTap: () => setState(() => _activePushBanner = null),
+                            child: const Icon(Icons.cancel_rounded, color: Colors.white54, size: 16),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        (n['body'] as String?) ?? '',
+                        maxLines: 4,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Colors.white, fontSize: 11, height: 1.35),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   // ═══════════════════════════ MODALES INTÉGRÉES DANS L'ÉCRAN DU TÉLÉPHONE ═══════════════════════════
   Widget _buildInScreenModalOverlay() {
     Widget content;
@@ -1392,6 +1565,9 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         break;
       case _PhoneModal.langPicker:
         content = _buildLangPickerModalCard();
+        break;
+      case _PhoneModal.notifications:
+        content = _buildNotificationsModalCard();
         break;
       case _PhoneModal.profile:
         content = _buildProfileModalCard();
@@ -1520,9 +1696,198 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     );
   }
 
-  Widget _buildDialPickerModalCard() {
+  Widget _buildNotificationsModalCard() {
+    final alerts = _notifFeed;
     return Container(
-      constraints: const BoxConstraints(maxHeight: 540),
+      constraints: const BoxConstraints(maxHeight: 610),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: const Color(0xFF101432),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: kGold.withOpacity(0.55), width: 1.4),
+        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.65), blurRadius: 24)],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.notifications_active_rounded, color: kGold, size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  _tr('Alertes Hilal Mondiales • Top 5', 'Global Hilal Alerts • Top 5'),
+                  style: const TextStyle(color: Colors.white, fontSize: 14.5, fontWeight: FontWeight.w900),
+                ),
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                onPressed: () => setState(() => _modal = _PhoneModal.none),
+                icon: const Icon(Icons.cancel_rounded, color: Colors.white70, size: 20),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: _notifSubscribed ? kGreen.withOpacity(0.12) : Colors.white.withOpacity(0.05),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: _notifSubscribed ? kGreen.withOpacity(0.55) : Colors.white12),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  _notifSubscribed ? Icons.check_circle_rounded : Icons.notifications_off_rounded,
+                  color: _notifSubscribed ? kGreen : Colors.white54,
+                  size: 18,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _tr('Notifications Abonnés (5 Continents)', 'Subscriber Notifications (5 Continents)'),
+                        style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w800),
+                      ),
+                      Text(
+                        _tr(
+                          'Recevoir les 5 pays les plus favorables pour chaque lune',
+                          'Receive the Top 5 most favorable countries for every crescent',
+                        ),
+                        style: const TextStyle(color: Colors.white60, fontSize: 10),
+                      ),
+                    ],
+                  ),
+                ),
+                Switch(
+                  value: _notifSubscribed,
+                  activeColor: kGreen,
+                  onChanged: _toggleNotificationSubscription,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          if (_loadingNotifFeed && alerts.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 28),
+              child: Column(
+                children: [
+                  const SizedBox(
+                    width: 26,
+                    height: 26,
+                    child: CircularProgressIndicator(color: kGold, strokeWidth: 2.4),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    _tr('Scan mondial des 195 pays sur les 5 continents…', 'Scanning 195 countries across 5 continents…'),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.white60, fontSize: 11.5),
+                  ),
+                ],
+              ),
+            )
+          else
+            Flexible(
+              child: ListView.separated(
+                shrinkWrap: true,
+                itemCount: alerts.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 10),
+                itemBuilder: (context, i) {
+                  final a = alerts[i];
+                  final col = levelColor(a['level'] as String?);
+                  final top5Flags = ((a['top5_flags'] as List?) ?? []).cast<String>();
+                  return Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withOpacity(0.04),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: col.withOpacity(0.5)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: Text(
+                                (a['title'] as String?) ?? '',
+                                style: TextStyle(color: col, fontWeight: FontWeight.w900, fontSize: 12),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            InkWell(
+                              borderRadius: BorderRadius.circular(10),
+                              onTap: () => _triggerPushPreview(a),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: kGold.withOpacity(0.18),
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(color: kGold.withOpacity(0.6)),
+                                ),
+                                child: Text(
+                                  _tr('Push', 'Push'),
+                                  style: const TextStyle(color: kGold, fontSize: 10, fontWeight: FontWeight.w900),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 5),
+                        Text(
+                          (a['body'] as String?) ?? '',
+                          style: const TextStyle(color: Colors.white, fontSize: 11.5, height: 1.4),
+                        ),
+                        if (top5Flags.isNotEmpty) ...[
+                          const SizedBox(height: 7),
+                          Wrap(
+                            spacing: 5,
+                            runSpacing: 5,
+                            children: List.generate(
+                              top5Flags.length,
+                              (idx) => Pill('#${idx + 1} ${top5Flags[idx]}', idx == 0 ? kGold : kCyan),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDialPickerModalCard() {
+    final q = _countrySearchCtrl.text.trim().toLowerCase();
+    final continentTabs = [
+      ('ALL', _tr('Monde', 'World')),
+      ('AF', _tr('Afrique', 'Africa')),
+      ('EU', 'Europe'),
+      ('AS', _tr('Asie', 'Asia')),
+      ('AM', _tr('Amériques', 'Americas')),
+      ('OC', _tr('Océanie', 'Oceania')),
+    ];
+    final filtered = _worldCountries.where((c) {
+      if (_continentFilter != 'ALL' && c.continent.toUpperCase() != _continentFilter) {
+        return false;
+      }
+      if (q.isEmpty) return true;
+      return c.name.toLowerCase().contains(q) ||
+          c.nameEn.toLowerCase().contains(q) ||
+          c.dial.toLowerCase().contains(q) ||
+          c.code.toLowerCase().contains(q);
+    }).toList();
+
+    return Container(
+      constraints: const BoxConstraints(maxHeight: 590),
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: const Color(0xFF101432),
@@ -1539,8 +1904,11 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  _tr('Indicatif Pays (Afrique de l’Ouest)', 'Country Dial Code (West Africa)'),
-                  style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w900),
+                  _tr(
+                    'Pays du Monde (${_worldCountries.length}) • 5 Continents',
+                    'World Countries (${_worldCountries.length}) • 5 Continents',
+                  ),
+                  style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w900),
                 ),
               ),
               IconButton(
@@ -1550,14 +1918,73 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               ),
             ],
           ),
-          const Divider(height: 12, color: Colors.white12),
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 40,
+            child: TextField(
+              controller: _countrySearchCtrl,
+              onChanged: (_) => setState(() {}),
+              style: const TextStyle(color: Colors.white, fontSize: 13),
+              decoration: InputDecoration(
+                hintText: _tr('Rechercher un pays ou indicatif (+33, +1…)', 'Search country or dial code (+1, +44…)'),
+                hintStyle: const TextStyle(color: Colors.white38, fontSize: 12),
+                prefixIcon: const Icon(Icons.travel_explore_rounded, color: kCyan, size: 17),
+                filled: true,
+                fillColor: Colors.white.withOpacity(0.06),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide(color: Colors.white.withOpacity(0.15)),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: const BorderSide(color: kGold, width: 1.3),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 30,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: continentTabs.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 6),
+              itemBuilder: (context, idx) {
+                final t = continentTabs[idx];
+                final active = _continentFilter == t.$1;
+                return InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: () => setState(() => _continentFilter = t.$1),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(14),
+                      color: active ? kGold : Colors.white.withOpacity(0.06),
+                      border: Border.all(color: active ? kGold : Colors.white12),
+                    ),
+                    child: Text(
+                      t.$2,
+                      style: TextStyle(
+                        color: active ? kInk : Colors.white70,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+          const Divider(height: 14, color: Colors.white12),
           Flexible(
             child: ListView.separated(
               shrinkWrap: true,
-              itemCount: kWestAfricaDialCodes.length,
+              itemCount: filtered.length,
               separatorBuilder: (_, __) => Divider(height: 1, color: Colors.white.withOpacity(0.06)),
               itemBuilder: (context, i) {
-                final item = kWestAfricaDialCodes[i];
+                final item = filtered[i];
                 final sel = item.code == _dialCountry.code;
                 return InkWell(
                   borderRadius: BorderRadius.circular(10),
@@ -1565,7 +1992,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                     setState(() {
                       _dialCountry = item;
                       _preferredCountryCode = item.code;
-                      _lang = langForCountry(item.code);
+                      _lang = item.lang.isNotEmpty ? item.lang : langForCountry(item.code);
                       _modal = _PhoneModal.none;
                     });
                   },
@@ -1578,14 +2005,15 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                     child: Row(
                       children: [
                         Text(item.flag, style: const TextStyle(fontSize: 20)),
-                        const SizedBox(width: 12),
+                        const SizedBox(width: 10),
                         Expanded(
                           child: Text(
                             item.label(_lang),
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               color: sel ? kGold : Colors.white,
                               fontWeight: sel ? FontWeight.w900 : FontWeight.w600,
-                              fontSize: 13.5,
+                              fontSize: 13,
                             ),
                           ),
                         ),
@@ -1594,7 +2022,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                           style: TextStyle(
                             color: sel ? kGold : kCyan,
                             fontWeight: FontWeight.w900,
-                            fontSize: 13.5,
+                            fontSize: 13,
                           ),
                         ),
                       ],
@@ -2125,10 +2553,10 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                 ),
               ),
               Text(
-                '${_city.flag} ${_tr('Observatoire', 'Observatory')} • $_countryLabel',
+                '${_city.flag} $_countryLabel',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: Colors.white60, fontSize: 10.5),
+                style: const TextStyle(color: Colors.white70, fontSize: 11.5, fontWeight: FontWeight.w600),
               ),
             ],
           ),
@@ -2137,6 +2565,57 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         Row(
           mainAxisSize: MainAxisSize.min,
           children: [
+            InkWell(
+              customBorder: const CircleBorder(),
+              onTap: () {
+                setState(() {
+                  _notifUnread = false;
+                  _modal = _PhoneModal.notifications;
+                });
+                if (_notifFeed.isEmpty) _loadNotificationsFeed();
+              },
+              child: Tooltip(
+                message: _tr('Alertes Hilal Mondiales (Top 5)', 'Global Hilal Alerts (Top 5)'),
+                child: SizedBox(
+                  width: 30,
+                  height: 30,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      Container(
+                        width: 28,
+                        height: 28,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: Colors.white.withOpacity(0.08),
+                          border: Border.all(color: kGold.withOpacity(0.55)),
+                        ),
+                        child: Icon(
+                          _notifSubscribed ? Icons.notifications_active_rounded : Icons.notifications_off_rounded,
+                          size: 14,
+                          color: kGold,
+                        ),
+                      ),
+                      if (_notifUnread && _notifSubscribed)
+                        Positioned(
+                          right: 2,
+                          top: 2,
+                          child: Container(
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: kRed,
+                              border: Border.all(color: const Color(0xFF0A0D22), width: 1.2),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 4),
             _buildLangSwitchBadge(),
             const SizedBox(width: 4),
             if (_isGuest)
@@ -3531,6 +4010,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           onSelect: (m) {
             setState(() => _targetHijriMonth = m);
             _loadHilal();
+            _loadWorldTop5();
           },
         ),
         if (_errorHilal != null) ...[
@@ -3546,11 +4026,224 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           const SizedBox(height: 16),
           _buildConjunctionBanner(h),
           const SizedBox(height: 16),
+          _buildWorldTop5Card(),
+          const SizedBox(height: 16),
           _buildCityEveningsDetail(h),
           const SizedBox(height: 16),
           _buildNationalCitiesComparisonTable(h),
         ],
       ],
+    );
+  }
+
+  Widget _buildWorldTop5Card() {
+    final w = _worldTop5Data;
+    final col = levelColor(w?['global_rule_level'] as String?);
+    final top5 = ((w?['top5'] as List?) ?? []).cast<Map<String, dynamic>>();
+    final continents = ((w?['continents'] as List?) ?? []).cast<Map<String, dynamic>>();
+    final evenings = ((w?['evenings'] as List?) ?? []).cast<Map<String, dynamic>>();
+    final notif = w?['notification'] as Map<String, dynamic>?;
+
+    return Glass(
+      accent: col,
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: SectionTitle(
+                  _tr(
+                    'TOP 5 PAYS LES PLUS FAVORABLES AU MONDE • 5 CONTINENTS',
+                    'TOP 5 MOST FAVORABLE COUNTRIES WORLDWIDE • 5 CONTINENTS',
+                  ),
+                  icon: Icons.public_rounded,
+                  color: kGold,
+                ),
+              ),
+              if (notif != null)
+                InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: () => _triggerPushPreview(notif),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: kGold.withOpacity(0.18),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: kGold.withOpacity(0.65)),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.notifications_active_rounded, size: 12, color: kGold),
+                        const SizedBox(width: 4),
+                        Text(
+                          _tr('Notifier', 'Notify'),
+                          style: const TextStyle(color: kGold, fontSize: 10.5, fontWeight: FontWeight.w900),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (evenings.isNotEmpty) ...[
+            Row(
+              children: List.generate(evenings.length, (i) {
+                final ev = evenings[i];
+                final idx = (ev['index'] as int?) ?? i;
+                final sel = _worldDayOffset == idx;
+                final dateShort = ((ev['date'] as String?) ?? '').length >= 10
+                    ? (ev['date'] as String).substring(5)
+                    : (ev['date'] as String? ?? '');
+                return Expanded(
+                  child: Padding(
+                    padding: EdgeInsets.only(left: i == 0 ? 0 : 6),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: () {
+                        setState(() => _worldDayOffset = idx);
+                        _loadWorldTop5();
+                      },
+                      child: Container(
+                        height: 32,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(10),
+                          gradient: sel ? const LinearGradient(colors: [kGoldDeep, kGold]) : null,
+                          color: sel ? null : Colors.white.withOpacity(0.05),
+                          border: Border.all(color: sel ? kGold : Colors.white24),
+                        ),
+                        child: Text(
+                          '${_tr('Soir', 'Night')} ${idx + 1} ($dateShort)',
+                          style: TextStyle(
+                            color: sel ? kInk : Colors.white,
+                            fontWeight: FontWeight.w900,
+                            fontSize: 10.5,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }),
+            ),
+            const SizedBox(height: 10),
+          ],
+          if (_loadingWorldTop5)
+            LoadingBlock(_tr(
+              'Scan mondial des 195 pays (Afrique, Europe, Asie, Amériques, Océanie)…',
+              'Global scan of 195 countries (Africa, Europe, Asia, Americas, Oceania)…',
+            ))
+          else if (w != null) ...[
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: col.withOpacity(0.11),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: col.withOpacity(0.55)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    (w['global_rule_title'] as String?) ?? '',
+                    style: TextStyle(color: col, fontWeight: FontWeight.w900, fontSize: 13),
+                  ),
+                  const SizedBox(height: 5),
+                  Text(
+                    (w['global_rule_text'] as String?) ?? '',
+                    style: const TextStyle(color: Colors.white, fontSize: 12, height: 1.4),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            ...top5.map((c) {
+              final cCol = verdictColor(c['verdict_code'] as String?);
+              final rank = c['rank'] ?? 1;
+              return Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.white.withOpacity(0.04),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: rank == 1 ? kGold.withOpacity(0.65) : cCol.withOpacity(0.4)),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      width: 26,
+                      height: 26,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: rank == 1 ? kGold : Colors.white.withOpacity(0.10),
+                      ),
+                      child: Text(
+                        '#$rank',
+                        style: TextStyle(
+                          color: rank == 1 ? kInk : Colors.white,
+                          fontWeight: FontWeight.w900,
+                          fontSize: 11,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Wrap(
+                            alignment: WrapAlignment.spaceBetween,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 6,
+                            runSpacing: 4,
+                            children: [
+                              Text(
+                                '${c['flag']} ${c['country_name']} (${c['city']})',
+                                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 12.5),
+                              ),
+                              Pill((c['verdict_text'] as String?) ?? '', cCol),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '${c['continent_icon']} ${c['continent_name']}  •  🌅 ${c['sunset']}  •  🌙 ${c['moonset']} '
+                            '(Lag ${c['lag_minutes']}m)  •  Odeh V=${c['odeh_v'] ?? '—'}  •  Yallop=${c['yallop_code']}',
+                            style: const TextStyle(color: Colors.white70, fontSize: 10.5),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }),
+            if (continents.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(
+                _tr('BILAN PAR CONTINENT (195 PAYS ANALYSÉS) :', 'CONTINENT SUMMARY (195 COUNTRIES SCANNED):'),
+                style: const TextStyle(color: kCyan, fontSize: 10.5, fontWeight: FontWeight.w900, letterSpacing: 1),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: continents.map((ct) {
+                  final best = ct['best_country'] as Map<String, dynamic>?;
+                  final bCol = best != null ? verdictColor(best['verdict_code'] as String?) : Colors.white54;
+                  final bestLabel = best != null ? '${best['flag']} ${best['country_name']}' : '—';
+                  return Pill('${ct['icon']} ${ct['name']} (${ct['country_count']}): $bestLabel', bCol);
+                }).toList(),
+              ),
+            ],
+          ],
+        ],
+      ),
     );
   }
 

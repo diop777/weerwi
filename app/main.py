@@ -16,12 +16,14 @@ import astro
 
 # Stockage en mémoire des codes de vérification OTP (contact -> code à 6 chiffres)
 _OTP_STORE: dict[str, str] = {}
+# Stockage en mémoire des abonnés aux notifications Hilal mondiales
+_SUBSCRIBERS: dict[str, dict] = {}
 
 app = FastAPI(
     title="WeerWi API",
-    description="Observatoire scientifique du croissant lunaire pour le Sénégal, l'Afrique de l'Ouest et le Monde "
-                "(NASA JPL DE421, critères Yallop & Odeh, météo Open-Meteo)",
-    version="2.5.0",
+    description="Observatoire scientifique mondial du croissant lunaire sur les 5 continents "
+                "(NASA JPL DE421, critères Yallop & Odeh, Top 5 mondial & alertes abonnés, météo Open-Meteo)",
+    version="3.0.0",
 )
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
@@ -106,6 +108,14 @@ class VerifyOtpRequest(BaseModel):
     code: str
 
 
+class SubscribeNotificationsRequest(BaseModel):
+    subscriber_id: str
+    country_code: str = "SN"
+    lang: str = "fr"
+    enabled: bool = True
+    topics: list[str] = ["ramadan", "shawwal", "dhul_hijjah", "monthly_hilal"]
+
+
 def _offset(off, lon):
     return float(off) if off is not None else astro.default_offset(lon)
 
@@ -126,7 +136,13 @@ def api_info():
         "app": "WeerWi",
         "version": app.version,
         "status": "online",
-        "endpoints": ["/moon", "/month", "/hilal", "/hijri-month", "/regions", "/countries", "/gps-locate", "/bulletin", "/cities", "/docs"],
+        "countries_count": len([c for c in astro.COUNTRIES_CATALOG if c != "WORLD"]),
+        "continents": ["AF", "EU", "AS", "AM", "OC"],
+        "endpoints": [
+            "/moon", "/month", "/hilal", "/hijri-month", "/regions", "/countries",
+            "/world-top5", "/notifications/subscribe", "/notifications/feed",
+            "/gps-locate", "/bulletin", "/cities", "/docs",
+        ],
     }
 
 
@@ -136,18 +152,99 @@ def cities():
 
 
 @app.get("/countries")
-def countries():
-    return [
-        {
+def countries(continent: Optional[str] = None):
+    out = []
+    for c in astro.COUNTRIES_CATALOG.values():
+        if c["code"] == "WORLD":
+            continue
+        if continent and c.get("continent", "").upper() != continent.upper():
+            continue
+        out.append({
             "code": c["code"],
-            "name": c["name"],
+            "name": c.get("name_fr") or c["name"].split(" (")[0],
+            "name_en": c.get("name_en") or c["name"].split(" (")[0],
             "flag": c["flag"],
+            "dial": c.get("dial", ""),
+            "continent": c.get("continent", "AF"),
+            "lang": c.get("lang", "fr"),
             "tz": c["tz"],
             "region_count": len(c["regions"]),
             "locality_count": sum(len(r["localities"]) for r in c["regions"]),
-        }
-        for c in astro.COUNTRIES_CATALOG.values()
+        })
+    return out
+
+
+@app.get("/world-top5")
+async def world_top5(
+    date: Optional[str] = None,
+    hijri_month: int = Query(9, ge=0, le=12, description="Mois hégirien cible (9=Ramadan, 10=Chawwal, 12=Dhou al-Hijja, 0=prochain Hilal)"),
+    day_offset: int = Query(-1, ge=-1, le=2, description="0=Soir 1 (conjonction), 1=Soir 2, 2=Soir 3, -1=auto"),
+    lang: Optional[str] = Query("fr"),
+):
+    """Étude scientifique mondiale sur les 5 continents (~195 pays) : Top 5 des pays les plus favorables + Règle d'Or Mondiale + Notification abonnés."""
+    d = _parse_date(date)
+    return await asyncio.to_thread(astro.world_top5_analysis, d, hijri_month, day_offset, lang or "fr")
+
+
+@app.post("/notifications/subscribe")
+async def subscribe_notifications(req: SubscribeNotificationsRequest):
+    """Active ou désactive les alertes Hilal mondiales (Top 5 pays les plus favorables) pour un abonné."""
+    key = (req.subscriber_id or "anonymous").strip().lower()
+    _SUBSCRIBERS[key] = {
+        "subscriber_id": key,
+        "country_code": req.country_code.upper(),
+        "lang": astro.resolve_lang(req.lang, req.country_code),
+        "enabled": req.enabled,
+        "topics": req.topics,
+        "updated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+    }
+    return {
+        "status": "subscribed" if req.enabled else "unsubscribed",
+        "subscriber": _SUBSCRIBERS[key],
+        "total_subscribers": sum(1 for s in _SUBSCRIBERS.values() if s["enabled"]),
+    }
+
+
+@app.get("/notifications/feed")
+async def notifications_feed(
+    lang: Optional[str] = Query("fr"),
+    date: Optional[str] = None,
+):
+    """Retourne les notifications scientifiques mondiales (Top 5 pays les plus favorables) pour les prochains grands croissants."""
+    d = _parse_date(date)
+    resolved_lang = astro.resolve_lang(lang)
+    # Calcule en parallèle le Top 5 mondial pour le Prochain Hilal, Ramadan (Soir 1 critique + Soir 2), Chawwal et Dhou al-Hijja
+    targets = [
+        ("ramadan_j0", 9, 0),
+        ("ramadan_j1", 9, 1),
+        ("shawwal_j1", 10, 1),
+        ("dhul_hijjah_j1", 12, 1),
+        ("next_hilal", 0, 1),
     ]
+    results = await asyncio.gather(*(
+        asyncio.to_thread(astro.world_top5_analysis, d, hm_code, off_idx, resolved_lang)
+        for (_, hm_code, off_idx) in targets
+    ))
+    alerts = []
+    for (alert_id, hm_code, off_idx), res in zip(targets, results):
+        notif = dict(res["notification"])
+        notif.update({
+            "id": alert_id,
+            "hijri_month_code": hm_code,
+            "day_offset": off_idx,
+            "total_countries_scanned": res["total_countries_scanned"],
+            "conjunction_label": res["conjunction_label"],
+            "top5": res["top5"],
+            "global_rule_title": res["global_rule_title"],
+            "global_rule_text": res["global_rule_text"],
+        })
+        alerts.append(notif)
+    return {
+        "lang": resolved_lang,
+        "total_countries_monitored": results[0]["total_countries_scanned"] if results else 195,
+        "continents_count": 5,
+        "alerts": alerts,
+    }
 
 
 @app.get("/regions")

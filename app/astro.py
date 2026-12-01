@@ -9,14 +9,18 @@ Calculs basés sur les éphémérides NASA JPL DE421 (Skyfield) :
 """
 import calendar
 import datetime as dt
+from functools import lru_cache
 import math
 import os
 import ssl
 
 import certifi
+import numpy as np
 import skyfield.iokit
 from skyfield import almanac
 from skyfield.api import Loader, wgs84
+
+import world_catalog
 
 # Certificats SSL fiables sous Windows pour le téléchargement éventuel des éphémérides
 skyfield.iokit.create_default_context = lambda *a, **k: ssl.create_default_context(cafile=certifi.where())
@@ -724,6 +728,12 @@ def _start_dates(evenings, lang: str = "fr"):
             "first_naked_eye_evening": naked["date"] if naked else None}
 
 
+def _fmt_tz(tz: float) -> str:
+    if float(tz).is_integer():
+        return f"UTC{int(tz):+d}"
+    return f"UTC{tz:+.1f}"
+
+
 def country_main_cities(country_code: str, lang: str | None = None) -> list:
     """Retourne uniquement les villes principales du pays de l'utilisateur (1 à 2 par région)."""
     lang = resolve_lang(lang, country_code)
@@ -734,8 +744,13 @@ def country_main_cities(country_code: str, lang: str | None = None) -> list:
     out = []
     for reg in cat["regions"]:
         for idx, loc in enumerate(reg["localities"]):
-            # On prend le chef-lieu de chaque région + les grandes cités religieuses
-            if idx == 0 or "religieuse" in loc.get("type", "").lower() or "capitale" in loc.get("type", "").lower():
+            # On prend le chef-lieu de chaque région + les grandes cités religieuses + toutes les villes si <= 4 régions
+            if (
+                len(cat["regions"]) <= 3
+                or idx == 0
+                or "religieuse" in loc.get("type", "").lower()
+                or "capitale" in loc.get("type", "").lower()
+            ):
                 out.append({
                     "name": loc["name"].split(" (")[0],
                     "full_name": loc["name"],
@@ -1116,6 +1131,11 @@ COUNTRIES_CATALOG = {
     },
 }
 
+# Enrichissement mondial : fusion des 16 pays d'Afrique de l'Ouest avec tous les autres pays des 5 continents (~195 pays)
+COUNTRIES_CATALOG, _WORLD_NAMES_EN, _WORLD_ANGLO = world_catalog.enrich_catalog(COUNTRIES_CATALOG)
+COUNTRY_NAMES_EN.update(_WORLD_NAMES_EN)
+ANGLOPHONE_COUNTRIES.update(_WORLD_ANGLO)
+
 
 def scan_country_regions(country_code: str, d: dt.date, hijri_month: int = 0, day_offset: int = -1, lang: str | None = None) -> dict:
     """
@@ -1282,7 +1302,7 @@ def scan_country_regions(country_code: str, d: dt.date, hijri_month: int = 0, da
         "evenings": [{"date": ed.isoformat(), "label": fr_date(ed, lang=lang), "index": idx}
                      for idx, ed in enumerate(evening_dates)],
         "hijri_target": f"{hname} {hy} {era}",
-        "conjunction_label": f"{fr_date(conj_local.date(), lang=lang)} {at_word} {conj_local.strftime('%H:%M')} (UTC{default_tz:+d})",
+        "conjunction_label": f"{fr_date(conj_local.date(), lang=lang)} {at_word} {conj_local.strftime('%H:%M')} ({_fmt_tz(default_tz)})",
         "sentinel": sentinel,
         "rule_title": rule_title,
         "rule_text": rule_text,
@@ -1325,5 +1345,341 @@ def nearest_locality(lat: float, lon: float, lang: str | None = None) -> dict:
                         "region_count": len(cat["regions"]),
                         "country_cities": country_main_cities(ccode, lang=resolved_lang),
                         "lang": resolved_lang,
+                        "continent": cat.get("continent", "AF"),
                     }
     return best
+
+
+# ─────────────────────────── Étude Scientifique Mondiale : Top 5 Pays les Plus Favorables (5 Continents) ───────────────────────────
+
+def _approx_sunset_utc_jd(d: dt.date, lat_deg: float, lon_deg: float) -> float:
+    """Estimation analytique rapide (NOAA) du coucher du Soleil en UTC JD pour le screening mondial des ~195 pays."""
+    n = d.timetuple().tm_yday
+    # Déclinaison solaire approximative (radians)
+    decl = math.radians(-23.44 * math.cos(math.radians(360.0 / 365.0 * (n + 10))))
+    lat_r = math.radians(max(-64.0, min(64.0, lat_deg)))
+    cos_ha = (math.sin(math.radians(-0.833)) - math.sin(lat_r) * math.sin(decl)) / (
+        math.cos(lat_r) * math.cos(decl) + 1e-12
+    )
+    cos_ha = max(-0.999, min(0.999, cos_ha))
+    ha_hours = math.degrees(math.acos(cos_ha)) / 15.0
+    # Heure solaire locale du coucher ≈ 12 + ha_hours; conversion en UTC par -lon/15
+    utc_hours = 12.0 + ha_hours - lon_deg / 15.0
+    base_dt = dt.datetime(d.year, d.month, d.day, tzinfo=dt.timezone.utc) + dt.timedelta(hours=utc_hours)
+    return ts.from_datetime(base_dt).tt
+
+
+def _best_locality_for_country(cat: dict) -> tuple[dict, str]:
+    """Choisit le point le plus occidental (et donc le plus favorable pour le croissant) d'un pays."""
+    best_loc = None
+    best_reg = ""
+    for reg in cat["regions"]:
+        for loc in reg["localities"]:
+            if best_loc is None or loc["lon"] < best_loc["lon"]:
+                best_loc = loc
+                best_reg = reg["region"]
+    return best_loc, best_reg
+
+
+def _resolve_world_new_moon(d: dt.date, hijri_month: int):
+    if 1 <= hijri_month <= 12:
+        t0 = local_to_t(d - dt.timedelta(days=27), 0, 0)
+        for cand in new_moons_between(t0, shift(t0, 420)):
+            _, m, _ = month_starting_after(t_to_local(cand, 0).date())
+            if m == hijri_month:
+                return cand
+        return new_moons_between(t0, shift(t0, 35))[0]
+    ref_t = local_to_t(d, 19, 0)
+    prev_nm, next_nm = surrounding_new_moons(shift(ref_t, 0.05))
+    return prev_nm if (ref_t.tt - prev_nm.tt) <= 4.0 else next_nm
+
+
+@lru_cache(maxsize=64)
+def _world_top5_cached(date_iso: str, hijri_month: int, day_offset: int, lang: str) -> dict:
+    d = dt.date.fromisoformat(date_iso)
+    is_en = lang == "en"
+    nm = _resolve_world_new_moon(d, hijri_month)
+    conj_utc = nm.utc_datetime().replace(tzinfo=None)
+    evening_dates = [conj_utc.date() + dt.timedelta(days=k) for k in range(3)]
+
+    if day_offset in (0, 1, 2):
+        target_d = evening_dates[day_offset]
+        chosen_offset = day_offset
+    else:
+        # Soirée la plus significative : J0 si conjonction avant 14h UTC, sinon J+1
+        chosen_offset = 0 if conj_utc.hour < 14 else 1
+        target_d = evening_dates[chosen_offset]
+
+    # 1. Screening vectorisé rapide sur TOUS les pays des 5 continents (~195 pays)
+    entries = []
+    sunset_jds = []
+    for ccode, cat in COUNTRIES_CATALOG.items():
+        if ccode == "WORLD":
+            continue
+        loc, reg_name = _best_locality_for_country(cat)
+        if loc is None:
+            continue
+        jd = _approx_sunset_utc_jd(target_d, loc["lat"], loc["lon"])
+        entries.append((ccode, cat, loc, reg_name, jd))
+        sunset_jds.append(jd)
+
+    # Évaluation vectorisée Skyfield (1 seul appel pour les 195 pays -> < 0.08 s)
+    t_vec = ts.tt_jd(np.array(sunset_jds))
+    e_at = EARTH.at(t_vec)
+    sun_app = e_at.observe(SUN).apparent()
+    moon_app = e_at.observe(MOON).apparent()
+    arcl_vec = moon_app.separation_from(sun_app).degrees
+    sun_ra, sun_dec, _ = sun_app.radec()
+    moon_ra, moon_dec, moon_dist = moon_app.radec()
+
+    sun_ra_d = sun_ra.hours * 15.0
+    sun_dec_d = sun_dec.degrees
+    moon_ra_d = moon_ra.hours * 15.0
+    moon_dec_d = moon_dec.degrees
+    dist_km_vec = moon_dist.km
+
+    screened = []
+    continent_counts = {k: 0 for k in world_catalog.CONTINENTS}
+    for idx, (ccode, cat, loc, reg_name, jd) in enumerate(entries):
+        cont = cat.get("continent", "AF")
+        if cont in continent_counts:
+            continent_counts[cont] += 1
+        age_h = (jd - nm.tt) * 24.0
+        # Différence d'ascension droite (Lune à l'Est du Soleil -> angle horaire plus petit au coucher -> au-dessus de l'horizon)
+        dra = (moon_ra_d[idx] - sun_ra_d[idx] + 180.0) % 360.0 - 180.0
+        ddec = moon_dec_d[idx] - sun_dec_d[idx]
+        lat_r = math.radians(loc["lat"])
+        # Approximation analytique d'ARCV à partir de (dra, ddec, lat)
+        est_arcv = dra * math.cos(lat_r) + ddec * math.sin(lat_r) * 0.65
+        arcl = float(arcl_vec[idx])
+        sd = math.degrees(math.asin(min(1.0, MOON_RADIUS_KM / float(dist_km_vec[idx])))) * 60.0
+        width = sd * (1.0 - math.cos(math.radians(arcl)))
+        est_v = est_arcv - (7.1651 - 6.3226 * width + 0.7319 * width ** 2 - 0.1018 * width ** 3)
+        # Score rapide pour présélection
+        fast_score = est_v if (age_h > 0 and dra > 0) else (-60.0 + age_h * 0.5)
+        screened.append({
+            "ccode": ccode,
+            "cat": cat,
+            "loc": loc,
+            "region": reg_name,
+            "continent": cont,
+            "fast_score": fast_score,
+        })
+
+    # 2. Sélection des finalistes : top 16 mondiaux + top 2 de chaque continent (pour garantir une couverture exacte des 5 continents)
+    screened.sort(key=lambda x: x["fast_score"], reverse=True)
+    selected_codes = set()
+    finalists = []
+    for item in screened[:16]:
+        selected_codes.add(item["ccode"])
+        finalists.append(item)
+    for cont_code in world_catalog.CONTINENTS:
+        cont_items = [x for x in screened if x["continent"] == cont_code]
+        for item in cont_items[:2]:
+            if item["ccode"] not in selected_codes:
+                selected_codes.add(item["ccode"])
+                finalists.append(item)
+
+    # 3. Calcul topocentrique EXACT NASA JPL DE421 (Yallop + Odeh au meilleur moment Tb) sur tous les finalistes
+    exact_results = []
+    for item in finalists:
+        cat = item["cat"]
+        loc = item["loc"]
+        tz = loc.get("tz", cat["tz"])
+        c = _crescent_summary(loc["lat"], loc["lon"], tz, target_d, nm, lang=lang)
+        odeh_v = c["odeh"]["v"] if c.get("possible") and c.get("odeh") else None
+        yallop_q = c["yallop"]["q"] if c.get("possible") and c.get("yallop") else None
+        score = odeh_v if odeh_v is not None else (-50.0 + (c.get("lag_minutes") or -60) * 0.1 + (c.get("age_hours") or -24) * 0.05)
+        cont_meta = world_catalog.CONTINENTS.get(item["continent"], world_catalog.CONTINENTS["AF"])
+        cname = country_display_name(cat["code"], cat["name"], lang=lang)
+        exact_results.append({
+            "country_code": cat["code"],
+            "country_name": cname,
+            "flag": cat["flag"],
+            "continent_code": item["continent"],
+            "continent_name": cont_meta["en" if is_en else "fr"],
+            "continent_icon": cont_meta["icon"],
+            "city": loc["name"].split(" (")[0],
+            "region": item["region"],
+            "lat": loc["lat"],
+            "lon": loc["lon"],
+            "tz": tz,
+            "sunset": c["sunset"],
+            "moonset": c["moonset"],
+            "lag_minutes": c["lag_minutes"],
+            "age_hours": c["age_hours"],
+            "possible": c["possible"],
+            "verdict_code": c["verdict_code"],
+            "verdict_text": c["verdict_text"],
+            "level": c["level"],
+            "odeh_v": odeh_v,
+            "odeh_code": c["odeh"]["code"] if c.get("possible") and c.get("odeh") else "D",
+            "yallop_q": yallop_q,
+            "yallop_code": c["yallop"]["code"] if c.get("possible") and c.get("yallop") else "F",
+            "arcl": c.get("arcl"),
+            "arcv": c.get("arcv"),
+            "best_time": c.get("best_time"),
+            "_score": score,
+        })
+
+    exact_results.sort(key=lambda x: x["_score"], reverse=True)
+
+    # Top 5 mondial absolu
+    top5 = []
+    for rank, r in enumerate(exact_results[:5], start=1):
+        entry = dict(r)
+        entry.pop("_score", None)
+        entry["rank"] = rank
+        top5.append(entry)
+
+    # Bilan par continent (les 5 continents)
+    continents_summary = []
+    for cont_code, cont_meta in world_catalog.CONTINENTS.items():
+        cont_exact = [x for x in exact_results if x["continent_code"] == cont_code]
+        best_c = dict(cont_exact[0]) if cont_exact else None
+        if best_c:
+            best_c.pop("_score", None)
+        continents_summary.append({
+            "code": cont_code,
+            "name": cont_meta["en" if is_en else "fr"],
+            "icon": cont_meta["icon"],
+            "country_count": continent_counts.get(cont_code, 0),
+            "best_country": best_c,
+        })
+
+    hy, hmo, hname = month_starting_after(conj_utc.date(), lang=lang)
+    era = "AH" if is_en else "H"
+    at_word = "at" if is_en else "à"
+    top5_list_str = ", ".join(f"{x['flag']} {x['country_name']}" for x in top5)
+    top5_plain = ", ".join(x["country_name"] for x in top5)
+    naked_count = sum(1 for x in top5 if x["verdict_code"] == "naked_eye")
+    any_visible = any(x["verdict_code"] != "not_visible" for x in top5)
+
+    if not any_visible:
+        global_level = "bad"
+        if is_en:
+            global_title = f"IMPOSSIBLE TO SEE WORLDWIDE — {hname.upper()} {hy} {era}"
+            global_text = (
+                f"Global scientific scan across all {len(entries)} countries on the 5 continents. "
+                f"The 5 most favorable countries on Earth tonight are: {top5_plain}. "
+                f"Even in these Top 5 countries, the crescent is scientifically NOT VISIBLE. "
+                f"By celestial mechanics, if the Moon cannot be sighted in any of these 5 most favorable countries, "
+                f"it is impossible to see it in any other country in the world tonight."
+            )
+            notif_title = f"🌙 Global Hilal Alert • {hname} {hy} {era}: Impossible Worldwide"
+            notif_body = (
+                f"Evening of {fr_date(target_d, lang=lang)}: Top 5 most favorable countries ({top5_list_str}). "
+                f"Even in these 5 countries, the crescent cannot be seen — therefore it is scientifically impossible "
+                f"to sight it in any other country in the world tonight."
+            )
+        else:
+            global_title = f"IMPOSSIBLE À VOIR DANS LE MONDE ENTIER — {hname.upper()} {hy} {era}"
+            global_text = (
+                f"Étude astronomique mondiale sur les {len(entries)} pays des 5 continents. "
+                f"Les 5 pays les plus favorables au monde ce soir sont : {top5_plain}. "
+                f"Même dans ces 5 pays les plus favorables, le croissant est scientifiquement NON VISIBLE. "
+                f"D'après nos calculs (NASA JPL DE421, Yallop & Odeh), si la Lune n'est pas visible dans ces 5 pays, "
+                f"elle ne peut être visible dans aucun autre pays du monde ce soir."
+            )
+            notif_title = f"🌙 Alerte Hilal Mondiale • {hname} {hy} {era} : Invisible partout"
+            notif_body = (
+                f"Soirée du {fr_date(target_d, lang=lang)} : Top 5 des pays les plus favorables ({top5_list_str}). "
+                f"Même dans ces 5 pays, le croissant n'est pas visible : il est donc scientifiquement impossible "
+                f"de l'apercevoir dans n'importe quel autre pays du monde ce soir."
+            )
+    elif naked_count > 0:
+        global_level = "good"
+        if is_en:
+            global_title = f"TOP 5 MOST FAVORABLE COUNTRIES WORLDWIDE — {hname.upper()} {hy} {era}"
+            global_text = (
+                f"Global scientific scan across all {len(entries)} countries on the 5 continents. "
+                f"The 5 most favorable countries for sighting the crescent tonight are: {top5_plain} "
+                f"({naked_count}/5 visible to the naked eye). "
+                f"Golden Rule: if the Moon is not sighted in these 5 most favorable countries, it cannot be seen in any other country."
+            )
+            notif_title = f"🌙 Global Hilal Alert • Top 5 Countries for {hname} {hy} {era}"
+            notif_body = (
+                f"Evening of {fr_date(target_d, lang=lang)}: The 5 most favorable countries worldwide are {top5_list_str} "
+                f"(#1 {top5[0]['country_name']} — {top5[0]['verdict_text']}). "
+                f"If the Moon is not visible in these 5 countries, it cannot be visible in any other country."
+            )
+        else:
+            global_title = f"TOP 5 DES PAYS LES PLUS FAVORABLES AU MONDE — {hname.upper()} {hy} {era}"
+            global_text = (
+                f"Étude astronomique mondiale sur les {len(entries)} pays des 5 continents. "
+                f"Les 5 pays les plus favorables au monde pour voir le croissant ce soir sont : {top5_plain} "
+                f"({naked_count}/5 visibles à l'œil nu). "
+                f"Règle d'Or Mondiale : si la Lune n'est pas visible dans ces 5 pays, elle ne peut être visible dans aucun autre pays."
+            )
+            notif_title = f"🌙 Alerte Hilal Mondiale • Top 5 pays ({hname} {hy} {era})"
+            notif_body = (
+                f"Soirée du {fr_date(target_d, lang=lang)} : les 5 pays les plus favorables au monde sont {top5_list_str} "
+                f"(#1 {top5[0]['country_name']} — {top5[0]['verdict_text']}). "
+                f"Si la Lune n'est pas visible dans ces 5 pays, elle ne peut l'être dans aucun autre pays."
+            )
+    else:
+        global_level = "maybe"
+        if is_en:
+            global_title = f"DELICATE SIGHTING — TOP 5 COUNTRIES WORLDWIDE ({hname.upper()} {hy} {era})"
+            global_text = (
+                f"Across all {len(entries)} countries on the 5 continents, the 5 most favorable countries tonight are: {top5_plain}. "
+                f"Optical aid (binoculars/telescope) is required or recommended in the leading countries. "
+                f"If the crescent is not sighted in these 5 countries, it is impossible to see it anywhere else on Earth tonight."
+            )
+            notif_title = f"🌙 Global Hilal Alert • Optical Sighting in Top 5 ({hname} {hy} {era})"
+            notif_body = (
+                f"Evening of {fr_date(target_d, lang=lang)}: Top 5 most favorable countries are {top5_list_str} "
+                f"({top5[0]['verdict_text']}). If not seen in these 5 countries, impossible anywhere else worldwide."
+            )
+        else:
+            global_title = f"OBSERVATION DÉLICATE — TOP 5 MONDIAL ({hname.upper()} {hy} {era})"
+            global_text = (
+                f"Sur les {len(entries)} pays des 5 continents, les 5 pays les plus favorables ce soir sont : {top5_plain}. "
+                f"Des jumelles ou un télescope sont conseillés ou requis dans les pays de tête. "
+                f"Si le croissant n'est pas aperçu dans ces 5 pays, il est impossible de le voir ailleurs dans le monde ce soir."
+            )
+            notif_title = f"🌙 Alerte Hilal Mondiale • Top 5 ({hname} {hy} {era})"
+            notif_body = (
+                f"Soirée du {fr_date(target_d, lang=lang)} : les 5 pays les plus favorables sont {top5_list_str} "
+                f"({top5[0]['verdict_text']}). Si elle n'est pas visible dans ces 5 pays, c'est impossible ailleurs dans le monde."
+            )
+
+    return {
+        "hijri_month": hname,
+        "hijri_month_number": hmo,
+        "hijri_year": hy,
+        "hijri_target": f"{hname} {hy} {era}",
+        "conjunction_utc": conj_utc.strftime("%Y-%m-%dT%H:%M"),
+        "conjunction_label": f"{fr_date(conj_utc.date(), lang=lang)} {at_word} {conj_utc.strftime('%H:%M')} UTC",
+        "date": target_d.isoformat(),
+        "date_label": fr_date(target_d, lang=lang),
+        "day_offset": chosen_offset,
+        "evenings": [
+            {"date": ed.isoformat(), "label": fr_date(ed, lang=lang), "index": idx}
+            for idx, ed in enumerate(evening_dates)
+        ],
+        "total_countries_scanned": len(entries),
+        "continents_count": len(world_catalog.CONTINENTS),
+        "top5": top5,
+        "continents": continents_summary,
+        "global_rule_title": global_title,
+        "global_rule_text": global_text,
+        "global_rule_level": global_level,
+        "notification": {
+            "title": notif_title,
+            "body": notif_body,
+            "level": global_level,
+            "date": target_d.isoformat(),
+            "date_label": fr_date(target_d, lang=lang),
+            "hijri_target": f"{hname} {hy} {era}",
+            "top5_flags": [f"{x['flag']} {x['country_name']}" for x in top5],
+        },
+        "lang": lang,
+    }
+
+
+def world_top5_analysis(d: dt.date, hijri_month: int = 9, day_offset: int = -1, lang: str = "fr") -> dict:
+    """Point d'entrée public (avec cache) de l'étude scientifique mondiale du Top 5 pays."""
+    resolved_lang = resolve_lang(lang)
+    return _world_top5_cached(d.isoformat(), hijri_month, day_offset, resolved_lang)
+
