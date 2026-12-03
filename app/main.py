@@ -465,6 +465,7 @@ async def search_localities(
                         pop = item.get("population") or 0
                         default_kind = ("City" if resolved_lang == "en" else "Commune") if pop >= 15000 else ("Village")
                         kind = fc_map.get(fc, default_kind)
+                        eff_tz = astro.resolve_locality_tz(cc, lat, lon, cat["tz"], iana_tz=item.get("timezone"))
                         results.append({
                             "name": name,
                             "type": kind,
@@ -475,7 +476,7 @@ async def search_localities(
                             "flag": cat["flag"],
                             "lat": round(lat, 4),
                             "lon": round(lon, 4),
-                            "tz": cat["tz"],
+                            "tz": eff_tz,
                             "population": pop if pop > 0 else None,
                             "source": "geonames_live",
                         })
@@ -515,11 +516,17 @@ async def explore_region(
     cat = astro.COUNTRIES_CATALOG.get(cc, astro.COUNTRIES_CATALOG["SN"])
     default_tz = cat["tz"]
 
-    # Trouve la région dans le catalogue
+    # Trouve la région dans le catalogue (accepte le nom FR ou EN traduit)
+    req_reg_l = region.strip().lower()
     target_reg = next(
-        (r for r in cat["regions"] if r["region"].lower() == region.strip().lower()),
+        (
+            r for r in cat["regions"]
+            if r["region"].lower() == req_reg_l
+            or astro.translate_region_name(r["region"], "en").lower() == req_reg_l
+        ),
         cat["regions"][0],
     )
+    display_reg = astro.translate_region_name(target_reg["region"], lang=resolved_lang)
     base_locs = list(target_reg["localities"])
 
     # Si < 20 localités embarquées (cas des 194 pays hors Sénégal), découverte automatique des quartiers/communes/villages
@@ -595,14 +602,15 @@ async def explore_region(
                     dist_km = 6371.0 * 2 * astro.math.atan2(astro.math.sqrt(a), astro.math.sqrt(1 - a))
                     pop = item.get("population") or 0
                     raw_kind = fc_map.get(fc, "Commune" if pop >= 15000 else "Village")
-                    dept = item.get("admin2") or item.get("admin1") or target_reg["region"]
+                    dept = item.get("admin2") or item.get("admin1") or display_reg
+                    loc_tz = astro.resolve_locality_tz(cc, lat_f, lon_f, default_tz, iana_tz=item.get("timezone"), ref_date=d)
                     candidates.append((dist_km, {
                         "name": name,
                         "type": raw_kind,
                         "department": dept,
                         "lat": round(lat_f, 4),
                         "lon": round(lon_f, 4),
-                        "tz": default_tz,
+                        "tz": loc_tz,
                     }))
             candidates.sort(key=lambda t: t[0])
             extra_locs = [c[1] for c in candidates[:32]]
@@ -643,18 +651,19 @@ async def explore_region(
         items = []
         dept_map: dict[str, list] = {}
         for loc in combined_locs:
-            tz = loc.get("tz", default_tz)
+            loc_tz = loc.get("tz")
+            tz = float(loc_tz) if loc_tz is not None else astro.resolve_locality_tz(cc, loc["lat"], loc["lon"], default_tz, ref_date=target_d)
             c = astro._fast_exact_crescent_summary(
                 loc["lat"], loc["lon"], tz, target_d, nm, ref_sunset, ref_moonset, ref_loc["lon"], lang=resolved_lang
             )
             odeh_v = c["odeh"]["v"] if c.get("possible") and c.get("odeh") else -99.0
             yallop_q = c["yallop"]["q"] if c.get("possible") and c.get("yallop") else -9.9
-            dept = loc.get("department") or target_reg["region"]
+            dept = astro.translate_region_name(loc.get("department") or target_reg["region"], lang=resolved_lang)
             item = {
                 "name": loc["name"],
                 "type": astro.translate_locality_type(loc["type"], lang=resolved_lang),
                 "raw_type": loc["type"],
-                "region": target_reg["region"],
+                "region": display_reg,
                 "department": dept,
                 "lat": loc["lat"],
                 "lon": loc["lon"],
@@ -697,7 +706,7 @@ async def explore_region(
             "country_code": cc,
             "country_name": astro.country_display_name(cc, cat["name"], lang=resolved_lang),
             "flag": cat["flag"],
-            "region": target_reg["region"],
+            "region": display_reg,
             "date": target_d.isoformat(),
             "best_locality": best_reg["name"],
             "verdict_code": best_reg["verdict_code"],

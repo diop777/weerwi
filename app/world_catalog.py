@@ -444,14 +444,27 @@ EXTRA_WORLD_COUNTRIES = [
 
     # ═══════════════════════════ AMÉRIQUES (35 pays) ═══════════════════════════
     ("US", "États-Unis", "United States", "🇺🇸", "+1", "AM", "en", -5, [
-        ("Côte Est & Centre", [("New York", "Côte Est", 40.7128, -74.0060), ("Washington D.C.", "Capitale", 38.9072, -77.0369), ("Miami", "Floride", 25.7617, -80.1918), ("Houston", "Texas", 29.7604, -95.3698)]),
-        ("Côte Ouest & Pacifique", [("Los Angeles", "Californie (Ouest)", 34.0522, -118.2437), ("San Diego", "Sud-Ouest", 32.7157, -117.1611), ("Honolulu (Hawaï)", "Pacifique Ouest", 21.3069, -157.8583)]),
+        ("New York", [("New York", "Métropole", 40.7128, -74.0060, -5), ("Buffalo", "Nord", 42.8864, -78.8784, -5), ("Albany", "Capitale", 42.6526, -73.7562, -5)]),
+        ("Washington D.C. & Virginie", [("Washington D.C.", "Capitale", 38.9072, -77.0369, -5), ("Virginia Beach", "Littoral", 36.8529, -75.9780, -5), ("Richmond", "Virginie", 37.5407, -77.4360, -5)]),
+        ("Floride", [("Miami", "Sud", 25.7617, -80.1918, -5), ("Orlando", "Centre", 28.5383, -81.3792, -5), ("Tampa", "Côte Ouest", 27.9506, -82.4572, -5)]),
+        ("Michigan & Grands Lacs", [("Dearborn", "Cité musulmane", 42.3223, -83.1763, -5), ("Detroit", "Métropole", 42.3314, -83.0458, -5), ("Ann Arbor", "Université", 42.2808, -83.7430, -5)]),
+        ("Géorgie & Sud-Est", [("Atlanta", "Métropole", 33.7490, -84.3880, -5), ("Charlotte", "Caroline du Nord", 35.2271, -80.8431, -5)]),
+        ("Illinois & Midwest", [("Chicago", "Métropole", 41.8781, -87.6298, -6), ("Springfield", "Capitale", 39.7817, -89.6501, -6)]),
+        ("Texas", [("Houston", "Métropole", 29.7604, -95.3698, -6), ("Austin", "Capitale", 30.2672, -97.7431, -6), ("Dallas", "Nord", 32.7767, -96.7970, -6)]),
+        ("Colorado & Rocheuses", [("Denver", "Rocheuses", 39.7392, -104.9903, -7), ("Phoenix", "Arizona", 33.4484, -112.0740, -7), ("Salt Lake City", "Utah", 40.7608, -111.8910, -7)]),
+        ("Californie", [("Los Angeles", "Sud", 34.0522, -118.2437, -8), ("San Francisco", "Baie", 37.7749, -122.4194, -8), ("San Diego", "Sud-Ouest", 32.7157, -117.1611, -8)]),
+        ("Washington & Nord-Ouest", [("Seattle", "Pacifique", 47.6062, -122.3321, -8), ("Portland", "Oregon", 45.5152, -122.6784, -8)]),
+        ("Alaska", [("Anchorage", "Sud", 61.2181, -149.9003, -9), ("Fairbanks", "Centre", 64.8378, -147.7164, -9)]),
+        ("Hawaï", [("Honolulu", "Pacifique Ouest", 21.3069, -157.8583, -10), ("Kahului (Maui)", "Îles", 20.8893, -156.4729, -10)]),
     ]),
     ("CA", "Canada", "Canada", "🇨🇦", "+1", "AM", "fr", -5, [
-        ("Est & Ouest", [("Montréal", "Québec", 45.5017, -73.5673), ("Ottawa", "Capitale", 45.4215, -75.6972), ("Toronto", "Ontario", 43.6532, -79.3832), ("Vancouver", "Côte Pacifique", 49.2827, -123.1207)]),
+        ("Québec", [("Montréal", "Métropole", 45.5017, -73.5673, -5), ("Québec", "Capitale", 46.8139, -71.2080, -5)]),
+        ("Ontario", [("Ottawa", "Capitale", 45.4215, -75.6972, -5), ("Toronto", "Métropole", 43.6532, -79.3832, -5)]),
+        ("Colombie-Britannique", [("Vancouver", "Côte Pacifique", 49.2827, -123.1207, -8), ("Victoria", "Île", 48.4284, -123.3656, -8)]),
     ]),
     ("MX", "Mexique", "Mexico", "🇲🇽", "+52", "AM", "en", -6, [
-        ("Centre & Pacifique", [("Mexico", "Capitale", 19.4326, -99.1332), ("La Paz (Basse-Californie)", "Ouest Pacifique", 24.1426, -110.3128), ("Acapulco", "Sud-Ouest", 16.8531, -99.8237)]),
+        ("Centre", [("Mexico", "Capitale", 19.4326, -99.1332, -6), ("Acapulco", "Sud-Ouest", 16.8531, -99.8237, -6)]),
+        ("Basse-Californie", [("La Paz", "Ouest Pacifique", 24.1426, -110.3128, -7), ("Tijuana", "Nord-Ouest", 32.5149, -117.0382, -8)]),
     ]),
     ("GT", "Guatemala", "Guatemala", "🇬🇹", "+502", "AM", "en", -6, [
         ("Guatemala", [("Guatemala", "Capitale", 14.6349, -90.5069)]),
@@ -526,7 +539,8 @@ EXTRA_WORLD_COUNTRIES = [
         ("Paramaribo", [("Paramaribo", "Capitale", 5.8520, -55.2038)]),
     ]),
     ("EC", "Équateur", "Ecuador", "🇪🇨", "+593", "AM", "en", -5, [
-        ("Andes & Galápagos", [("Quito", "Capitale", -0.1807, -78.4678), ("Guayaquil", "Côte Pacifique", -2.1894, -79.8891), ("Puerto Ayora (Galápagos)", "Pacifique Ouest", -0.7436, -90.3134)]),
+        ("Andes & Côte", [("Quito", "Capitale", -0.1807, -78.4678, -5), ("Guayaquil", "Côte Pacifique", -2.1894, -79.8891, -5)]),
+        ("Galápagos", [("Puerto Ayora", "Pacifique Ouest", -0.7436, -90.3134, -6)]),
     ]),
     ("PE", "Pérou", "Peru", "🇵🇪", "+51", "AM", "en", -5, [
         ("Côte Pacifique", [("Lima", "Capitale", -12.0464, -77.0428), ("Piura", "Nord-Ouest", -5.1945, -80.6328)]),
@@ -535,7 +549,8 @@ EXTRA_WORLD_COUNTRIES = [
         ("Altiplano", [("La Paz", "Capitale", -16.4897, -68.1193)]),
     ]),
     ("BR", "Brésil", "Brazil", "🇧🇷", "+55", "AM", "en", -3, [
-        ("Sud-Est & Nord", [("Brasília", "Capitale", -15.7975, -47.8919), ("São Paulo", "Métropole", -23.5505, -46.6333), ("Rio de Janeiro", "Littoral", -22.9068, -43.1729), ("Manaus", "Amazonie (Ouest)", -3.1190, -60.0217)]),
+        ("Sud-Est", [("Brasília", "Capitale", -15.7975, -47.8919, -3), ("São Paulo", "Métropole", -23.5505, -46.6333, -3), ("Rio de Janeiro", "Littoral", -22.9068, -43.1729, -3)]),
+        ("Amazonie", [("Manaus", "Amazonie (Ouest)", -3.1190, -60.0217, -4)]),
     ]),
     ("PY", "Paraguay", "Paraguay", "🇵🇾", "+595", "AM", "en", -4, [
         ("Asuncion", [("Asuncion", "Capitale", -25.2637, -57.5759)]),
@@ -547,12 +562,14 @@ EXTRA_WORLD_COUNTRIES = [
         ("Pampa & Andes", [("Buenos Aires", "Capitale", -34.6037, -58.3816), ("Mendoza", "Ouest", -32.8895, -68.8458)]),
     ]),
     ("CL", "Chili", "Chile", "🇨🇱", "+56", "AM", "en", -4, [
-        ("Centre & Pacifique", [("Santiago", "Capitale", -33.4489, -70.6693), ("Arica", "Nord (Atacama)", -18.4783, -70.3126), ("Île de Pâques", "Pacifique Ouest", -27.1127, -109.3497)]),
+        ("Centre & Nord", [("Santiago", "Capitale", -33.4489, -70.6693, -4), ("Arica", "Nord (Atacama)", -18.4783, -70.3126, -4)]),
+        ("Île de Pâques", [("Hanga Roa", "Pacifique Ouest", -27.1127, -109.3497, -6)]),
     ]),
 
     # ═══════════════════════════ OCÉANIE (14 pays) ═══════════════════════════
     ("AU", "Australie", "Australia", "🇦🇺", "+61", "OC", "en", 10, [
-        ("Est & Ouest", [("Sydney", "Nouvelle-Galles du Sud", -33.8688, 151.2093), ("Melbourne", "Victoria", -37.8136, 144.9631), ("Canberra", "Capitale", -35.2809, 149.1300), ("Perth", "Australie-Occidentale", -31.9505, 115.8605)]),
+        ("Nouvelle-Galles du Sud & Est", [("Sydney", "Nouvelle-Galles du Sud", -33.8688, 151.2093, 10), ("Melbourne", "Victoria", -37.8136, 144.9631, 10), ("Canberra", "Capitale", -35.2809, 149.1300, 10)]),
+        ("Australie-Occidentale", [("Perth", "Australie-Occidentale", -31.9505, 115.8605, 8)]),
     ]),
     ("NZ", "Nouvelle-Zélande", "New Zealand", "🇳🇿", "+64", "OC", "en", 12, [
         ("Île du Nord", [("Wellington", "Capitale", -41.2865, 174.7762), ("Auckland", "Nord", -36.8485, 174.7633)]),
@@ -630,12 +647,16 @@ def enrich_catalog(base_catalog: dict) -> tuple[dict, dict, set]:
     for code, name_fr, name_en, flag, dial, continent, lang, tz, raw_regs in EXTRA_WORLD_COUNTRIES:
         regions = []
         for reg_name, locs in raw_regs:
+            loc_dicts = []
+            for item in locs:
+                n, t, lat, lon = item[:4]
+                d_loc = {"name": n, "type": t, "lat": lat, "lon": lon}
+                if len(item) >= 5 and item[4] is not None:
+                    d_loc["tz"] = item[4]
+                loc_dicts.append(d_loc)
             regions.append({
                 "region": reg_name,
-                "localities": [
-                    {"name": n, "type": t, "lat": lat, "lon": lon}
-                    for (n, t, lat, lon) in locs
-                ],
+                "localities": loc_dicts,
             })
         catalog[code] = {
             "code": code,

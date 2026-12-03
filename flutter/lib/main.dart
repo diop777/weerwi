@@ -580,11 +580,17 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     final parsedDate = DateTime.tryParse(overrideDateIso ?? (l['date'] as String?) ?? '');
     setState(() {
       _city = chosen;
-      if (parsedDate != null) _date = parsedDate;
+      if (parsedDate != null) {
+        _date = parsedDate;
+        _calYear = parsedDate.year;
+        _calMonth = parsedDate.month;
+      }
       _modal = _PhoneModal.none;
     });
     _switchTab(0);
     _loadEvening();
+    _loadMonth();
+    _loadHilal();
   }
 
   void _loadAllForCurrentCity() {
@@ -753,7 +759,30 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         setState(() {
           _regionsData = res;
           final regs = (res['regions'] as List?) ?? [];
-          if (regs.isNotEmpty) _regionCount = regs.length;
+          if (regs.isNotEmpty) {
+            _regionCount = regs.length;
+            final cname = (res['country_name'] as String?) ?? _city.country;
+            final flag = (res['flag'] as String?) ?? _city.flag;
+            final ccode = (res['country_code'] as String?) ?? _city.countryCode;
+            final synced = <City>[];
+            for (final item in regs.cast<Map<String, dynamic>>()) {
+              final rname = (item['region'] as String?) ?? '';
+              final locs = ((item['localities'] as List?) ?? []).cast<Map<String, dynamic>>();
+              if (rname.isEmpty || locs.isEmpty) continue;
+              final first = locs.first;
+              synced.add(City(
+                rname,
+                cname,
+                flag,
+                toD(first['lat']) ?? _city.lat,
+                toD(first['lon']) ?? _city.lon,
+                toD(first['tz']) ?? _city.tz,
+                ccode,
+                rname,
+              ));
+            }
+            if (synced.isNotEmpty) _countryCities = synced;
+          }
         });
       }
     } catch (_) {

@@ -12,7 +12,9 @@ import datetime as dt
 from functools import lru_cache
 import math
 import os
+import re
 import ssl
+from zoneinfo import ZoneInfo
 
 import certifi
 import numpy as np
@@ -137,6 +139,173 @@ def translate_locality_type(t: str, lang: str = "fr") -> str:
     if lang != "en":
         return t
     return LOCALITY_TYPE_EN.get(t, t)
+
+
+MULTI_TZ_COUNTRIES = {
+    "US", "CA", "RU", "BR", "AU", "ID", "MX", "KZ", "MN", "CD", "EC", "CL", "GL", "KI", "FM", "PF", "PG",
+}
+
+REGION_NAMES_EN = {
+    # États-Unis & Amériques
+    "New York": "New York",
+    "Washington D.C. & Virginie": "Washington D.C. & Virginia",
+    "Floride": "Florida",
+    "Michigan & Grands Lacs": "Michigan & Great Lakes",
+    "Géorgie & Sud-Est": "Georgia & Southeast",
+    "Illinois & Midwest": "Illinois & Midwest",
+    "Texas": "Texas",
+    "Colorado & Rocheuses": "Colorado & Rockies",
+    "Californie": "California",
+    "Washington & Nord-Ouest": "Washington & Northwest",
+    "Alaska": "Alaska",
+    "Hawaï": "Hawaii",
+    "Côte Est & Centre": "East Coast & Central",
+    "Côte Ouest & Pacifique": "West Coast & Pacific",
+    "Québec": "Quebec",
+    "Ontario": "Ontario",
+    "Colombie-Britannique": "British Columbia",
+    "Basse-Californie": "Baja California",
+    "Amazonie": "Amazonas",
+    "Île de Pâques": "Easter Island",
+    "Andes & Côte": "Andes & Coast",
+    "Andes & Galápagos": "Andes & Galapagos",
+    "Andes & Pacifique": "Andes & Pacific",
+    "Côte Pacifique": "Pacific Coast",
+    "La Havane": "Havana",
+    "Saint-Domingue": "Santo Domingo",
+    "Port-d'Espagne": "Port of Spain",
+    # Océanie
+    "Nouvelle-Galles du Sud & Est": "New South Wales & East",
+    "Australie-Occidentale": "Western Australia",
+    "Île du Nord": "North Island",
+    # Europe
+    "Angleterre & Écosse": "England & Scotland",
+    "Île-de-France & Nord": "Île-de-France & North",
+    "Péninsule & Canaries": "Peninsula & Canary Islands",
+    "Péninsule & Sicile": "Peninsula & Sicily",
+    "Atlantique & Açores": "Atlantic & Azores",
+    "Attique & Crète": "Attica & Crete",
+    "Bruxelles & Wallonie": "Brussels & Wallonia",
+    "Romandie & Alémanique": "Romandy & German-Speaking",
+    "Russie européenne": "European Russia",
+    "Vienne": "Vienna",
+    "Copenhague": "Copenhagen",
+    "Hollande": "Holland",
+    "Bohême": "Bohemia",
+    "Mazovie": "Masovia",
+    "Valachie": "Wallachia",
+    "Stockholm & Scanie": "Stockholm & Scania",
+    "Nicosie": "Nicosia",
+    "Andorre": "Andorra",
+    "Malte": "Malta",
+    "Saint-Marin": "San Marino",
+    # Asie & Moyen-Orient
+    "Lieux Saints (Hedjaz)": "Holy Cities (Hejaz)",
+    "Najd & Est": "Najd & East",
+    "Marmara & Anatolie": "Marmara & Anatolia",
+    "Mascate & Dhofar": "Muscat & Dhofar",
+    "Plateau iranien": "Iranian Plateau",
+    "Mésopotamie": "Mesopotamia",
+    "Sindh & Pendjab": "Sindh & Punjab",
+    "Luçon & Mindanao": "Luzon & Mindanao",
+    "Singapour": "Singapore",
+    "Koweït": "Kuwait",
+    "Damas": "Damascus",
+    "Beyrouth": "Beirut",
+    "Kaboul": "Kabul",
+    "Katmandou": "Kathmandu",
+    "Séoul": "Seoul",
+    "Oulan-Bator": "Ulaanbaatar",
+    "Achgabat": "Ashgabat",
+    "Bakou": "Baku",
+    "Bichkek": "Bishkek",
+    "Douchanbé": "Dushanbe",
+    "Erevan": "Yerevan",
+    "Tbilissi": "Tbilisi",
+    "Émirats": "Emirates",
+    # Afrique
+    "Haute-Égypte": "Upper Egypt",
+    "Delta & Nil": "Delta & Nile",
+    "Nil & Darfour": "Nile & Darfur",
+    "Tripolitaine & Cyrénaïque": "Tripolitania & Cyrenaica",
+    "Cap & Ouest": "Cape & West",
+    "Basse-Guinée & Fouta": "Lower Guinea & Fouta",
+    "Haute-Guinée & Forêt": "Upper Guinea & Forest",
+    "Golfe de Tadjoura": "Gulf of Tadjoura",
+    "Lac Victoria": "Lake Victoria",
+    "Lac Tanganyika": "Lake Tanganyika",
+    "Montserrado & Comtés": "Montserrado & Counties",
+    "Centrale, Kara & Savanes": "Central, Kara & Savannas",
+    "Maritime & Plateaux": "Maritime & Plateaus",
+    "Hauts Plateaux & Côte": "Highlands & Coast",
+    "Grand Nord": "Far North",
+    "Grande Comore": "Grand Comore",
+    "Archipel (Sotavento & Barlavento)": "Archipelago (Sotavento & Barlavento)",
+}
+
+_REGION_TOKEN_EN = [
+    (r"\bSud-Ouest\b", "Southwest"),
+    (r"\bSud-Est\b", "Southeast"),
+    (r"\bNord-Ouest\b", "Northwest"),
+    (r"\bNord-Est\b", "Northeast"),
+    (r"\bCôte\b", "Coast"),
+    (r"\bLittoral\b", "Coast"),
+    (r"\bIntérieur\b", "Interior"),
+    (r"\bFleuve\b", "River"),
+    (r"\bPacifique\b", "Pacific"),
+    (r"\bAtlantique\b", "Atlantic"),
+    (r"\bArchipel\b", "Archipelago"),
+    (r"\bPéninsule\b", "Peninsula"),
+    (r"\bPlateaux\b", "Plateaus"),
+    (r"\bNord\b", "North"),
+    (r"\bSud\b", "South"),
+    (r"\bEst\b", "East"),
+    (r"\bOuest\b", "West"),
+    (r"\bCentre\b", "Central"),
+]
+
+
+def translate_region_name(region: str, lang: str = "fr") -> str:
+    """Traduit proprement le nom d'une région en anglais lorsque l'interface est en anglais."""
+    if lang != "en" or not region:
+        return region
+    if region in REGION_NAMES_EN:
+        return REGION_NAMES_EN[region]
+    out = region
+    for pat, repl in _REGION_TOKEN_EN:
+        out = re.sub(pat, repl, out)
+    return out
+
+
+def resolve_locality_tz(
+    country_code: str,
+    lat: float,
+    lon: float,
+    default_tz: float,
+    iana_tz: str | None = None,
+    ref_date: dt.date | None = None,
+) -> float:
+    """
+    Détermine le fuseau horaire UTC exact d'une localité :
+      1. Si un identifiant IANA valide (ex: 'America/Chicago', 'America/Los_Angeles', 'Australia/Perth')
+         est fourni par GeoNames/Open-Meteo, utilise son décalage UTC réel à la date cible.
+      2. Sinon, pour les pays multi-fuseaux (USA, Canada, Brésil, Russie, Australie, Mexique…),
+         estime le fuseau local exact à partir de la longitude.
+      3. Sinon, conserve le fuseau officiel du pays.
+    """
+    if iana_tz:
+        try:
+            d = ref_date or dt.date.today()
+            dt_ref = dt.datetime(d.year, d.month, d.day, 12, 0, tzinfo=ZoneInfo(iana_tz))
+            off = dt_ref.utcoffset()
+            if off is not None:
+                return round(off.total_seconds() / 3600.0, 2)
+        except Exception:
+            pass
+    cc = (country_code or "").upper()
+    if cc in MULTI_TZ_COUNTRIES:
+        return float(round(lon / 15.0))
+    return float(default_tz)
 
 # Villes de référence (Afrique de l'Ouest) avec leur fuseau horaire (heures / UTC)
 CITIES = [
@@ -750,16 +919,19 @@ def country_regions_list(country_code: str, lang: str | None = None) -> list:
         if not reg.get("localities"):
             continue
         loc = reg["localities"][0]
+        r_label = translate_region_name(reg["region"], lang=lang)
+        loc_tz = loc.get("tz")
+        eff_tz = float(loc_tz) if loc_tz is not None else resolve_locality_tz(cat["code"], loc["lat"], loc["lon"], default_tz)
         out.append({
-            "name": reg["region"],
-            "full_name": reg["region"],
-            "region": reg["region"],
+            "name": r_label,
+            "full_name": r_label,
+            "region": r_label,
             "country": cname,
             "country_code": cat["code"],
             "flag": flag,
             "lat": loc["lat"],
             "lon": loc["lon"],
-            "tz": loc.get("tz", default_tz),
+            "tz": eff_tz,
         })
     return out
 
@@ -773,6 +945,7 @@ def country_main_cities(country_code: str, lang: str | None = None) -> list:
     default_tz = cat["tz"]
     out = []
     for reg in cat["regions"]:
+        r_label = translate_region_name(reg["region"], lang=lang)
         for idx, loc in enumerate(reg["localities"]):
             # On prend le chef-lieu de chaque région + les grandes cités religieuses + toutes les villes si <= 4 régions
             if (
@@ -781,16 +954,18 @@ def country_main_cities(country_code: str, lang: str | None = None) -> list:
                 or "religieuse" in loc.get("type", "").lower()
                 or "capitale" in loc.get("type", "").lower()
             ):
+                loc_tz = loc.get("tz")
+                eff_tz = float(loc_tz) if loc_tz is not None else resolve_locality_tz(cat["code"], loc["lat"], loc["lon"], default_tz)
                 out.append({
                     "name": loc["name"].split(" (")[0],
                     "full_name": loc["name"],
-                    "region": reg["region"],
+                    "region": r_label,
                     "country": cname,
                     "country_code": cat["code"],
                     "flag": flag,
                     "lat": loc["lat"],
                     "lon": loc["lon"],
-                    "tz": loc.get("tz", default_tz),
+                    "tz": eff_tz,
                 })
     return out
 
@@ -1254,8 +1429,10 @@ def _scan_country_regions_cached(country_code: str, date_iso: str, hijri_month: 
             ref_sunset,
         )
 
+        r_label = translate_region_name(reg["region"], lang=lang)
         for loc in raw_locs:
-            tz = loc.get("tz", default_tz)
+            loc_tz = loc.get("tz")
+            tz = float(loc_tz) if loc_tz is not None else resolve_locality_tz(cat["code"], loc["lat"], loc["lon"], default_tz, ref_date=d)
             if len(raw_locs) <= 6:
                 c = _crescent_summary(loc["lat"], loc["lon"], tz, d, nm, lang=lang)
             else:
@@ -1264,12 +1441,12 @@ def _scan_country_regions_cached(country_code: str, date_iso: str, hijri_month: 
                 )
             odeh_v = c["odeh"]["v"] if c.get("possible") and c.get("odeh") else -99.0
             yallop_q = c["yallop"]["q"] if c.get("possible") and c.get("yallop") else -9.9
-            dept_name = loc.get("department") or reg["region"]
+            dept_name = translate_region_name(loc.get("department") or reg["region"], lang=lang)
             item = {
                 "name": loc["name"],
                 "type": translate_locality_type(loc["type"], lang=lang),
                 "raw_type": loc["type"],
-                "region": reg["region"],
+                "region": r_label,
                 "department": dept_name,
                 "lat": loc["lat"],
                 "lon": loc["lon"],
@@ -1311,7 +1488,7 @@ def _scan_country_regions_cached(country_code: str, date_iso: str, hijri_month: 
 
         best_reg = max(loc_list, key=lambda x: x["_score"])
         regions_out.append({
-            "region": reg["region"],
+            "region": r_label,
             "best_locality": best_reg["name"],
             "verdict_code": best_reg["verdict_code"],
             "verdict_text": best_reg["verdict_text"],
@@ -1431,13 +1608,16 @@ def search_local_catalog(query: str, country_code: str = "SN", lang: str = "fr",
     default_tz = cat["tz"]
     out = []
     for reg in cat["regions"]:
-        rname = reg["region"]
+        rname_raw = reg["region"]
+        rname = translate_region_name(rname_raw, lang=lang)
         for loc in reg["localities"]:
             name = loc["name"]
-            dept = loc.get("department") or rname
+            dept = translate_region_name(loc.get("department") or rname_raw, lang=lang)
             kind = loc.get("type", "Localité")
-            hay = f"{name} {dept} {rname} {kind}".lower()
+            hay = f"{name} {dept} {rname} {rname_raw} {kind}".lower()
             if not q or q in hay:
+                loc_tz = loc.get("tz")
+                eff_tz = float(loc_tz) if loc_tz is not None else resolve_locality_tz(cat["code"], loc["lat"], loc["lon"], default_tz)
                 out.append({
                     "name": name,
                     "type": translate_locality_type(kind, lang=lang),
@@ -1448,7 +1628,7 @@ def search_local_catalog(query: str, country_code: str = "SN", lang: str = "fr",
                     "flag": cat["flag"],
                     "lat": loc["lat"],
                     "lon": loc["lon"],
-                    "tz": loc.get("tz", default_tz),
+                    "tz": eff_tz,
                     "source": "catalog",
                 })
                 if len(out) >= limit:
@@ -1474,7 +1654,7 @@ def evaluate_single_locality(
     d = d or dt.date.today()
     resolved_lang = resolve_lang(lang, country_code)
     cat = COUNTRIES_CATALOG.get((country_code or "SN").upper(), COUNTRIES_CATALOG["SN"])
-    eff_tz = float(tz) if tz is not None else float(cat["tz"])
+    eff_tz = float(tz) if tz is not None else resolve_locality_tz(cat["code"], lat, lon, cat["tz"], ref_date=d)
 
     if 1 <= hijri_month <= 12:
         t0 = local_to_t(d - dt.timedelta(days=27), 0, eff_tz)
@@ -1551,10 +1731,13 @@ def nearest_locality(lat: float, lon: float, lang: str | None = None) -> dict:
                 if dist < best_dist:
                     best_dist = dist
                     resolved_lang = resolve_lang(lang, ccode)
+                    r_label = translate_region_name(reg["region"], lang=resolved_lang)
+                    loc_tz = loc.get("tz")
+                    eff_tz = float(loc_tz) if loc_tz is not None else resolve_locality_tz(ccode, lat, lon, cat["tz"])
                     best = {
                         "name": loc["name"].split(" (")[0],
                         "full_name": loc["name"],
-                        "region": reg["region"],
+                        "region": r_label,
                         "country": country_display_name(ccode, cat["name"], lang=resolved_lang),
                         "country_code": ccode,
                         "flag": cat["flag"],
@@ -1562,7 +1745,7 @@ def nearest_locality(lat: float, lon: float, lang: str | None = None) -> dict:
                         "lon": round(lon, 4),
                         "nearest_name": loc["name"],
                         "distance_km": round(dist, 1),
-                        "tz": loc.get("tz", cat["tz"]),
+                        "tz": eff_tz,
                         "region_count": len(cat["regions"]),
                         "country_cities": country_regions_list(ccode, lang=resolved_lang),
                         "lang": resolved_lang,
