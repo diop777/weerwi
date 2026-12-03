@@ -18,6 +18,8 @@ import astro
 _OTP_STORE: dict[str, str] = {}
 # Stockage en mémoire des abonnés aux notifications Hilal mondiales
 _SUBSCRIBERS: dict[str, dict] = {}
+# Cache en mémoire des localités découvertes en direct par région pour les 195 pays du monde
+_LIVE_REGION_LOCALITIES_CACHE: dict[tuple[str, str, str], list[dict]] = {}
 
 app = FastAPI(
     title="WeerWi API",
@@ -448,6 +450,9 @@ async def search_localities(
                     }
                     fc_map = fc_map_en if resolved_lang == "en" else fc_map_fr
                     for item in r.json().get("results", []):
+                        fc = str(item.get("feature_code") or "PPL")
+                        if not fc.startswith("PPL"):
+                            continue
                         lat = float(item.get("latitude", 0))
                         lon = float(item.get("longitude", 0))
                         name = (item.get("name") or "").strip()
@@ -457,7 +462,6 @@ async def search_localities(
                         if key in seen:
                             continue
                         seen.add(key)
-                        fc = item.get("feature_code", "PPL")
                         pop = item.get("population") or 0
                         default_kind = ("City" if resolved_lang == "en" else "Commune") if pop >= 15000 else ("Village")
                         kind = fc_map.get(fc, default_kind)
@@ -486,6 +490,227 @@ async def search_localities(
         "count": len(results),
         "results": results[:limit],
     }
+
+
+@app.get("/region/explore")
+async def explore_region(
+    country: str = Query("SN"),
+    region: str = Query(...),
+    date: Optional[str] = None,
+    hijri_month: int = Query(9, ge=0, le=12),
+    day_offset: int = Query(1, ge=0, le=2),
+    lang: Optional[str] = None,
+):
+    """
+    Explore une région de N'IMPORTE QUEL des 195 pays du monde :
+    - Pour le Sénégal (déjà 310 localités embarquées), retourne immédiatement la hiérarchie complète.
+    - Pour tous les autres 194 pays (Afrique, Europe, Asie, Amériques, Océanie), enrichit automatiquement
+      la région en temps réel via GeoNames/Open-Meteo (quartiers, communes, villages réels) et calcule
+      individuellement chaque village/quartier avec NASA JPL DE421 (Yallop & Odeh).
+    """
+    d = _parse_date(date)
+    cc = (country or "SN").upper()
+    resolved_lang = astro.resolve_lang(lang, cc)
+    is_en = resolved_lang == "en"
+    cat = astro.COUNTRIES_CATALOG.get(cc, astro.COUNTRIES_CATALOG["SN"])
+    default_tz = cat["tz"]
+
+    # Trouve la région dans le catalogue
+    target_reg = next(
+        (r for r in cat["regions"] if r["region"].lower() == region.strip().lower()),
+        cat["regions"][0],
+    )
+    base_locs = list(target_reg["localities"])
+
+    # Si < 20 localités embarquées (cas des 194 pays hors Sénégal), découverte automatique des quartiers/communes/villages
+    cache_key = (cc, target_reg["region"].lower(), resolved_lang)
+    extra_locs = _LIVE_REGION_LOCALITIES_CACHE.get(cache_key)
+    if len(base_locs) < 20 and extra_locs is None:
+        extra_locs = []
+        ref_lat = sum(l["lat"] for l in base_locs) / max(1, len(base_locs))
+        ref_lon = sum(l["lon"] for l in base_locs) / max(1, len(base_locs))
+        cont = cat.get("continent", "AF")
+        cont_seeds = {
+            "AF": ["Ban", "Kan", "Man", "San", "Kou", "Bou", "Dar", "Far"],
+            "EU": ["Saint", "Vil", "Mon", "San", "Por", "Neu", "Mar", "Bel"],
+            "AS": ["Ban", "Kan", "Man", "Sha", "Mad", "Kar", "Bar", "San"],
+            "AM": ["San", "Santa", "Port", "New", "Mon", "Vil", "Rio", "Las"],
+            "OC": ["Port", "New", "Mou", "Man", "Kar", "Wai", "Bar", "Mat"],
+        }.get(cont, ["San", "Man", "Ban", "Kar"])
+        city_seeds = [l["name"].split(" (")[0] for l in base_locs[:3]]
+        city_prefixes = [c[:3] for c in city_seeds if len(c) >= 3]
+        reg_words = [w.strip() for w in target_reg["region"].replace("&", ",").split(",") if len(w.strip()) >= 3][:2]
+        seeds = list(dict.fromkeys(city_seeds + reg_words + city_prefixes + cont_seeds[:6]))
+
+        def _norm_key(s: str) -> str:
+            return "".join(ch for ch in s.lower() if ch.isalnum())
+
+        seen_coords = [(l["lat"], l["lon"], _norm_key(l["name"])) for l in base_locs]
+        fc_map = {
+            "PPLC": "Capitale",
+            "PPLA": "Chef-lieu",
+            "PPLA2": "Département",
+            "PPLA3": "Commune",
+            "PPLX": "Quartier",
+            "PPL": "Village",
+            "PPLQ": "Village",
+        }
+        try:
+            async with httpx.AsyncClient() as client:
+                resps = await asyncio.gather(*[
+                    client.get(
+                        "https://geocoding-api.open-meteo.com/v1/search",
+                        params={"name": s, "count": 20, "language": resolved_lang, "countryCode": cc},
+                        timeout=4.5,
+                    )
+                    for s in seeds
+                ], return_exceptions=True)
+            candidates = []
+            for resp in resps:
+                if isinstance(resp, Exception) or resp.status_code != 200:
+                    continue
+                for item in resp.json().get("results", []):
+                    fc = str(item.get("feature_code") or "")
+                    if not fc.startswith("PPL"):
+                        continue
+                    name = (item.get("name") or "").strip()
+                    lat = item.get("latitude")
+                    lon = item.get("longitude")
+                    if not name or lat is None or lon is None:
+                        continue
+                    lat_f, lon_f = float(lat), float(lon)
+                    nk = _norm_key(name)
+                    if any(
+                        (abs(lat_f - sl) < 0.025 and abs(lon_f - so) < 0.025 and (nk == sn or nk[:4] == sn[:4]))
+                        or (abs(lat_f - sl) < 0.008 and abs(lon_f - so) < 0.008)
+                        for sl, so, sn in seen_coords
+                    ):
+                        continue
+                    seen_coords.append((lat_f, lon_f, nk))
+                    # Distance au centre de la région pour garder les localités de cette zone
+                    dlat = astro.math.radians(lat_f - ref_lat)
+                    dlon = astro.math.radians(lon_f - ref_lon)
+                    a = (astro.math.sin(dlat / 2) ** 2
+                         + astro.math.cos(astro.math.radians(ref_lat)) * astro.math.cos(astro.math.radians(lat_f)) * astro.math.sin(dlon / 2) ** 2)
+                    dist_km = 6371.0 * 2 * astro.math.atan2(astro.math.sqrt(a), astro.math.sqrt(1 - a))
+                    pop = item.get("population") or 0
+                    raw_kind = fc_map.get(fc, "Commune" if pop >= 15000 else "Village")
+                    dept = item.get("admin2") or item.get("admin1") or target_reg["region"]
+                    candidates.append((dist_km, {
+                        "name": name,
+                        "type": raw_kind,
+                        "department": dept,
+                        "lat": round(lat_f, 4),
+                        "lon": round(lon_f, 4),
+                        "tz": default_tz,
+                    }))
+            candidates.sort(key=lambda t: t[0])
+            extra_locs = [c[1] for c in candidates[:32]]
+        except Exception:
+            extra_locs = []
+        _LIVE_REGION_LOCALITIES_CACHE[cache_key] = extra_locs
+
+    combined_locs = base_locs + (extra_locs or [])
+
+    def _compute():
+        if 1 <= hijri_month <= 12:
+            t0 = astro.local_to_t(d - dt.timedelta(days=27), 0, default_tz)
+            nm = None
+            for cand in astro.new_moons_between(t0, astro.shift(t0, 420)):
+                _, m, _ = astro.month_starting_after(astro.t_to_local(cand, default_tz).date(), lang=resolved_lang)
+                if m == hijri_month:
+                    nm = cand
+                    break
+            if nm is None:
+                nm = astro.new_moons_between(t0, astro.shift(t0, 35))[0]
+        else:
+            ref_t = astro.local_to_t(d, 19, default_tz)
+            prev_nm, next_nm = astro.surrounding_new_moons(astro.shift(ref_t, 0.05))
+            nm = prev_nm if (ref_t.tt - prev_nm.tt) <= 4.0 else next_nm
+
+        conj_local = astro.t_to_local(nm, default_tz)
+        evening_dates = [conj_local.date() + dt.timedelta(days=k) for k in range(3)]
+        target_d = evening_dates[day_offset] if day_offset in (0, 1, 2) else (evening_dates[1] if hijri_month > 0 else d)
+
+        ref_loc = combined_locs[0]
+        ref_obs = astro.observer(ref_loc["lat"], ref_loc["lon"])
+        ref_sunset = astro._sunset_on(ref_obs, target_d, ref_loc.get("tz", default_tz))
+        ref_moonset = astro._nearest(
+            astro._events(astro.almanac.find_settings, ref_obs, astro.MOON, astro.shift(ref_sunset, -0.5), astro.shift(ref_sunset, 0.6)),
+            ref_sunset,
+        )
+
+        items = []
+        dept_map: dict[str, list] = {}
+        for loc in combined_locs:
+            tz = loc.get("tz", default_tz)
+            c = astro._fast_exact_crescent_summary(
+                loc["lat"], loc["lon"], tz, target_d, nm, ref_sunset, ref_moonset, ref_loc["lon"], lang=resolved_lang
+            )
+            odeh_v = c["odeh"]["v"] if c.get("possible") and c.get("odeh") else -99.0
+            yallop_q = c["yallop"]["q"] if c.get("possible") and c.get("yallop") else -9.9
+            dept = loc.get("department") or target_reg["region"]
+            item = {
+                "name": loc["name"],
+                "type": astro.translate_locality_type(loc["type"], lang=resolved_lang),
+                "raw_type": loc["type"],
+                "region": target_reg["region"],
+                "department": dept,
+                "lat": loc["lat"],
+                "lon": loc["lon"],
+                "tz": tz,
+                "sunset": c["sunset"],
+                "moonset": c["moonset"],
+                "lag_minutes": c["lag_minutes"],
+                "age_hours": c["age_hours"],
+                "possible": c["possible"],
+                "verdict_code": c["verdict_code"],
+                "verdict_text": c["verdict_text"],
+                "level": c["level"],
+                "odeh_v": odeh_v if odeh_v > -90 else None,
+                "odeh_code": c["odeh"]["code"] if c.get("possible") and c.get("odeh") else "D",
+                "yallop_q": yallop_q if yallop_q > -9 else None,
+                "yallop_code": c["yallop"]["code"] if c.get("possible") and c.get("yallop") else "F",
+                "_score": odeh_v if c.get("possible") else (-50.0 + (c.get("lag_minutes") or -60) * 0.1),
+            }
+            items.append(item)
+            dept_map.setdefault(dept, []).append(item)
+
+        departments_out = []
+        for dname, dlocs in dept_map.items():
+            best_d = max(dlocs, key=lambda x: x["_score"])
+            departments_out.append({
+                "department": dname,
+                "best_locality": best_d["name"],
+                "verdict_code": best_d["verdict_code"],
+                "verdict_text": best_d["verdict_text"],
+                "level": best_d["level"],
+                "odeh_v": best_d["odeh_v"],
+                "locality_count": len(dlocs),
+                "localities": dlocs,
+            })
+
+        best_reg = max(items, key=lambda x: x["_score"])
+        for it in items:
+            it.pop("_score", None)
+        return {
+            "country_code": cc,
+            "country_name": astro.country_display_name(cc, cat["name"], lang=resolved_lang),
+            "flag": cat["flag"],
+            "region": target_reg["region"],
+            "date": target_d.isoformat(),
+            "best_locality": best_reg["name"],
+            "verdict_code": best_reg["verdict_code"],
+            "verdict_text": best_reg["verdict_text"],
+            "level": best_reg["level"],
+            "odeh_v": best_reg["odeh_v"],
+            "department_count": len(departments_out),
+            "locality_count": len(items),
+            "departments": departments_out,
+            "localities": items,
+        }
+
+    return await asyncio.to_thread(_compute)
 
 
 @app.get("/locality/evaluate")

@@ -344,6 +344,27 @@ class Api {
     return _decode(r);
   }
 
+  static Future<Map<String, dynamic>> exploreRegion({
+    required String countryCode,
+    required String region,
+    required DateTime date,
+    required int hijriMonth,
+    required int dayOffset,
+    String lang = 'fr',
+  }) async {
+    final r = await http
+        .get(buildUri('/region/explore', {
+          'country': countryCode,
+          'region': region,
+          'date': isoDate(date),
+          'hijri_month': '$hijriMonth',
+          'day_offset': '$dayOffset',
+          'lang': lang,
+        }))
+        .timeout(const Duration(seconds: 30));
+    return _decode(r);
+  }
+
   static Future<Map<String, dynamic>> evaluateLocality({
     required String name,
     required double lat,

@@ -121,6 +121,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   Map<String, dynamic>? _evaluatedLocality;
   bool _evaluatingLocality = false;
   Map<String, dynamic>? _exploringRegion;
+  bool _loadingRegionExplore = false;
   String _selectedDeptFilter = 'ALL';
   String _selectedKindFilter = 'ALL';
 
@@ -524,12 +525,45 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
 
   void _openRegionExplorer(Map<String, dynamic> reg, {String deptFilter = 'ALL'}) {
     _regionFilterCtrl.clear();
+    final existingLocs = (reg['localities'] as List?) ?? [];
+    final needsLiveEnrichment = existingLocs.length < 18;
     setState(() {
       _exploringRegion = reg;
       _selectedDeptFilter = deptFilter;
       _selectedKindFilter = 'ALL';
+      _loadingRegionExplore = needsLiveEnrichment;
       _modal = _PhoneModal.regionExplorer;
     });
+    if (needsLiveEnrichment) {
+      _enrichRegionLive(reg);
+    }
+  }
+
+  Future<void> _enrichRegionLive(Map<String, dynamic> reg) async {
+    final regName = (reg['region'] as String?) ?? '';
+    try {
+      final enriched = await Api.exploreRegion(
+        countryCode: _city.countryCode,
+        region: regName,
+        date: _date,
+        hijriMonth: _regionHijriMonth,
+        dayOffset: _regionDayOffset,
+        lang: _lang,
+      );
+      if (mounted && _modal == _PhoneModal.regionExplorer && (_exploringRegion?['region'] == regName)) {
+        setState(() {
+          _exploringRegion = enriched;
+          final depts = ((enriched['departments'] as List?) ?? []).cast<Map<String, dynamic>>();
+          final deptExists = depts.any((d) => d['department'] == _selectedDeptFilter);
+          if (_selectedDeptFilter != 'ALL' && !deptExists) {
+            _selectedDeptFilter = 'ALL';
+          }
+        });
+      }
+    } catch (_) {
+    } finally {
+      if (mounted) setState(() => _loadingRegionExplore = false);
+    }
   }
 
   void _jumpToLocalityInObservatory(Map<String, dynamic> l, {String? fallbackRegion, String? overrideDateIso}) {
@@ -1866,8 +1900,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               style: const TextStyle(color: Colors.white, fontSize: 13),
               decoration: InputDecoration(
                 hintText: _tr(
-                  'Ex : Parcelles Assainies, Sakal, Léona, Touba…',
-                  'E.g. Parcelles Assainies, Sakal, Banjul…',
+                  'Ex : ${_city.name}, village ou quartier de $_countryLabel…',
+                  'E.g. ${_city.name}, any village or district in $_countryLabel…',
                 ),
                 hintStyle: const TextStyle(color: Colors.white38, fontSize: 12),
                 prefixIcon: const Icon(Icons.place_rounded, color: kGold, size: 17),
@@ -2119,11 +2153,17 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                       style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w900),
                     ),
                     Text(
-                      _tr(
-                        '${allLocs.length} quartiers, communes & villages calculés individuellement',
-                        '${allLocs.length} districts, communes & villages individually calculated',
+                      _loadingRegionExplore
+                          ? _tr('Découverte & calcul des quartiers et villages en direct…',
+                              'Discovering & calculating districts and villages live…')
+                          : _tr(
+                              '${allLocs.length} quartiers, communes & villages calculés individuellement',
+                              '${allLocs.length} districts, communes & villages individually calculated',
+                            ),
+                      style: TextStyle(
+                        color: _loadingRegionExplore ? kCyan : Colors.white60,
+                        fontSize: 10.5,
                       ),
-                      style: const TextStyle(color: Colors.white60, fontSize: 10.5),
                     ),
                   ],
                 ),
