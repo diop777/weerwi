@@ -3224,13 +3224,15 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               _buildHeader(),
               const SizedBox(height: 10),
               _buildHadithMarqueeBanner(),
-              const SizedBox(height: 12),
-              _buildLocalCountryCitiesBar(),
+              if (_tab != 3) ...[
+                const SizedBox(height: 12),
+                _buildLocalCountryCitiesBar(),
+              ],
               if (!inPhone) ...[
                 const SizedBox(height: 16),
                 _buildNavigationTabs(),
               ],
-              const SizedBox(height: 16),
+              SizedBox(height: _tab == 3 ? 12 : 16),
               if (_tab == 0) _buildEveningTab(),
               if (_tab == 1) _buildCalendarTab(),
               if (_tab == 2) _buildHilalTab(),
@@ -3510,7 +3512,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         SectionTitle(
-          '${_tr('LOCALITÉS DE VOTRE PAYS', 'LOCALITIES IN YOUR COUNTRY')} • ${_countryLabel.toUpperCase()} (${_city.flag})',
+          '${_tr('RÉGIONS DE VOTRE PAYS', 'REGIONS IN YOUR COUNTRY')} • ${_countryLabel.toUpperCase()} (${_city.flag} • ${_countryCities.length})',
           icon: Icons.place_rounded,
         ),
         const SizedBox(height: 8),
@@ -3522,7 +3524,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             separatorBuilder: (_, __) => const SizedBox(width: 8),
             itemBuilder: (context, i) {
               final c = _countryCities[i];
-              final sel = c.name == _city.name;
+              final sel = c.name == _city.name || (c.region.isNotEmpty && c.region == _city.region);
               return InkWell(
                 borderRadius: BorderRadius.circular(30),
                 onTap: () => _selectCity(c),
@@ -5103,6 +5105,65 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        // Barre de recherche remontée tout en haut de l'onglet Régions (remplace la bande des régions)
+        InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: _openLocalitySearch,
+          child: Container(
+            height: 46,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [
+                  const Color(0xFF161D45).withOpacity(0.92),
+                  const Color(0xFF0E1330).withOpacity(0.92),
+                ],
+              ),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: kCyan.withOpacity(0.6), width: 1.3),
+              boxShadow: [
+                BoxShadow(color: kCyan.withOpacity(0.14), blurRadius: 14, spreadRadius: 0.5),
+              ],
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 30,
+                  height: 30,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: kCyan.withOpacity(0.16),
+                  ),
+                  child: const Icon(Icons.search_rounded, color: kCyan, size: 18),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    _tr(
+                      'Rechercher un village, quartier, commune…',
+                      'Search any village, district, commune…',
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white70, fontSize: 12.5, fontWeight: FontWeight.w600),
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: kGold.withOpacity(0.18),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: kGold.withOpacity(0.55)),
+                  ),
+                  child: Text(
+                    _tr('Villages', 'Villages'),
+                    style: const TextStyle(color: kGold, fontSize: 10.5, fontWeight: FontWeight.w900),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
         Glass(
           accent: kCyan,
           padding: const EdgeInsets.all(14),
@@ -5113,49 +5174,6 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                 '${_tr('OBSERVATOIRE DES RÉGIONS', 'REGIONAL OBSERVATORY')} • ${_countryLabel.toUpperCase()} (${_city.flag})',
                 icon: Icons.map_rounded,
                 color: kCyan,
-              ),
-              const SizedBox(height: 10),
-              // Barre de recherche dédiée (icône de recherche) pour tous les villages, quartiers, communes et villes
-              InkWell(
-                borderRadius: BorderRadius.circular(14),
-                onTap: _openLocalitySearch,
-                child: Container(
-                  height: 42,
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withOpacity(0.06),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: kCyan.withOpacity(0.5), width: 1.2),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.travel_explore_rounded, color: kCyan, size: 18),
-                      const SizedBox(width: 9),
-                      Expanded(
-                        child: Text(
-                          _tr(
-                            'Rechercher un village, quartier, commune…',
-                            'Search any village, district, commune…',
-                          ),
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: kGold.withOpacity(0.18),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: kGold.withOpacity(0.5)),
-                        ),
-                        child: Text(
-                          _tr('Villages', 'Villages'),
-                          style: const TextStyle(color: kGold, fontSize: 10, fontWeight: FontWeight.w900),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
               ),
               const SizedBox(height: 10),
               _buildSacredMonthGrid(

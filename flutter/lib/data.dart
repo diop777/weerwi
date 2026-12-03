@@ -147,16 +147,14 @@ class City {
   }
 }
 
-/// Villes du pays par défaut (Sénégal)
+/// Les 14 régions officielles du Sénégal (pays par défaut)
 const List<City> kDefaultCountryCities = [
   City('Dakar', 'Sénégal', '🇸🇳', 14.6937, -17.4441, 0, 'SN', 'Dakar'),
-  City('Touba', 'Sénégal', '🇸🇳', 14.8647, -15.8756, 0, 'SN', 'Diourbel'),
-  City('Tivaouane', 'Sénégal', '🇸🇳', 14.9514, -16.8189, 0, 'SN', 'Thiès'),
   City('Thiès', 'Sénégal', '🇸🇳', 14.7886, -16.9260, 0, 'SN', 'Thiès'),
-  City('Saint-Louis', 'Sénégal', '🇸🇳', 16.0179, -16.4896, 0, 'SN', 'Saint-Louis'),
-  City('Kaolack', 'Sénégal', '🇸🇳', 14.1520, -16.0726, 0, 'SN', 'Kaolack'),
   City('Diourbel', 'Sénégal', '🇸🇳', 14.6550, -16.2314, 0, 'SN', 'Diourbel'),
+  City('Saint-Louis', 'Sénégal', '🇸🇳', 16.0179, -16.4896, 0, 'SN', 'Saint-Louis'),
   City('Louga', 'Sénégal', '🇸🇳', 15.6186, -16.2244, 0, 'SN', 'Louga'),
+  City('Kaolack', 'Sénégal', '🇸🇳', 14.1520, -16.0726, 0, 'SN', 'Kaolack'),
   City('Fatick', 'Sénégal', '🇸🇳', 14.3390, -16.4111, 0, 'SN', 'Fatick'),
   City('Kaffrine', 'Sénégal', '🇸🇳', 14.1059, -15.5508, 0, 'SN', 'Kaffrine'),
   City('Matam', 'Sénégal', '🇸🇳', 15.6559, -13.2554, 0, 'SN', 'Matam'),

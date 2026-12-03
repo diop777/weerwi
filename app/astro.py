@@ -738,6 +738,32 @@ def _fmt_tz(tz: float) -> str:
     return f"UTC{tz:+.1f}"
 
 
+def country_regions_list(country_code: str, lang: str | None = None) -> list:
+    """Retourne exclusivement les régions du pays de l'utilisateur (1 entrée par région, sans villages ni cités secondaires)."""
+    lang = resolve_lang(lang, country_code)
+    cat = COUNTRIES_CATALOG.get((country_code or "SN").upper(), COUNTRIES_CATALOG["SN"])
+    cname = country_display_name(cat["code"], cat["name"], lang=lang)
+    flag = cat["flag"]
+    default_tz = cat["tz"]
+    out = []
+    for reg in cat["regions"]:
+        if not reg.get("localities"):
+            continue
+        loc = reg["localities"][0]
+        out.append({
+            "name": reg["region"],
+            "full_name": reg["region"],
+            "region": reg["region"],
+            "country": cname,
+            "country_code": cat["code"],
+            "flag": flag,
+            "lat": loc["lat"],
+            "lon": loc["lon"],
+            "tz": loc.get("tz", default_tz),
+        })
+    return out
+
+
 def country_main_cities(country_code: str, lang: str | None = None) -> list:
     """Retourne uniquement les villes principales du pays de l'utilisateur (1 à 2 par région)."""
     lang = resolve_lang(lang, country_code)
@@ -1538,7 +1564,7 @@ def nearest_locality(lat: float, lon: float, lang: str | None = None) -> dict:
                         "distance_km": round(dist, 1),
                         "tz": loc.get("tz", cat["tz"]),
                         "region_count": len(cat["regions"]),
-                        "country_cities": country_main_cities(ccode, lang=resolved_lang),
+                        "country_cities": country_regions_list(ccode, lang=resolved_lang),
                         "lang": resolved_lang,
                         "continent": cat.get("continent", "AF"),
                     }
