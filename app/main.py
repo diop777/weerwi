@@ -383,15 +383,132 @@ async def notifications_feed(
 
 @app.get("/regions")
 async def regions(
-    country: str = Query("SN", description="Code pays (SN, ML, MR, CI, GN, BF, NE, WORLD)"),
+    country: str = Query("SN", description="Code pays (SN, ML, MR, CI, GN, BF, NE, FR, US, ...)"),
     date: Optional[str] = None,
     hijri_month: int = Query(9, ge=0, le=12, description="Mois hégirien cible (9=Ramadan, 0=date libre)"),
     day_offset: int = Query(-1, ge=-1, le=2, description="0=J0 conjonction, 1=J+1, 2=J+2, -1=auto"),
     lang: Optional[str] = None,
 ):
-    """Scan complet de toutes les régions/villes d'un pays + Point Sentinelle le plus favorable."""
+    """Scan complet de toutes les régions, départements, communes, quartiers et villages d'un pays + Point Sentinelle."""
     d = _parse_date(date)
     return await asyncio.to_thread(astro.scan_country_regions, country, d, hijri_month, day_offset, lang)
+
+
+@app.get("/localities/search")
+async def search_localities(
+    q: str = Query("", description="Nom du village, quartier, commune ou ville"),
+    country: str = Query("SN", description="Code pays ISO (ex: SN, ML, FR, US)"),
+    lang: Optional[str] = Query("fr"),
+    limit: int = Query(25, ge=5, le=60),
+):
+    """
+    Moteur de recherche hybride de TOUS les villages, quartiers, communes et villes d'un pays :
+      1. Base hiérarchique embarquée (300+ quartiers, communes et villages officiels du Sénégal + 195 pays)
+      2. Enrichissement temps réel via GeoNames / Open-Meteo Geocoding (~14 000 villages et quartiers du Sénégal & du monde)
+    """
+    cc = (country or "SN").upper()
+    resolved_lang = astro.resolve_lang(lang, cc)
+    cat = astro.COUNTRIES_CATALOG.get(cc, astro.COUNTRIES_CATALOG["SN"])
+    local_hits = await asyncio.to_thread(astro.search_local_catalog, q, cc, resolved_lang, limit)
+    results = list(local_hits)
+    seen = {(r["name"].lower(), round(r["lat"], 2), round(r["lon"], 2)) for r in results}
+
+    q_clean = q.strip()
+    if len(q_clean) >= 2:
+        try:
+            async with httpx.AsyncClient() as client:
+                r = await client.get(
+                    "https://geocoding-api.open-meteo.com/v1/search",
+                    params={
+                        "name": q_clean,
+                        "count": 20,
+                        "language": resolved_lang,
+                        "countryCode": cc,
+                    },
+                    timeout=5,
+                )
+                if r.status_code == 200:
+                    fc_map_fr = {
+                        "PPLC": "Capitale",
+                        "PPLA": "Chef-lieu",
+                        "PPLA2": "Département",
+                        "PPLA3": "Commune",
+                        "PPLX": "Quartier",
+                        "PPL": "Village",
+                        "PPLQ": "Village",
+                    }
+                    fc_map_en = {
+                        "PPLC": "Capital",
+                        "PPLA": "Regional Capital",
+                        "PPLA2": "Department",
+                        "PPLA3": "Municipality",
+                        "PPLX": "District",
+                        "PPL": "Village",
+                        "PPLQ": "Village",
+                    }
+                    fc_map = fc_map_en if resolved_lang == "en" else fc_map_fr
+                    for item in r.json().get("results", []):
+                        lat = float(item.get("latitude", 0))
+                        lon = float(item.get("longitude", 0))
+                        name = (item.get("name") or "").strip()
+                        if not name:
+                            continue
+                        key = (name.lower(), round(lat, 2), round(lon, 2))
+                        if key in seen:
+                            continue
+                        seen.add(key)
+                        fc = item.get("feature_code", "PPL")
+                        pop = item.get("population") or 0
+                        default_kind = ("City" if resolved_lang == "en" else "Commune") if pop >= 15000 else ("Village")
+                        kind = fc_map.get(fc, default_kind)
+                        results.append({
+                            "name": name,
+                            "type": kind,
+                            "region": item.get("admin1") or cat["name"].split(" (")[0],
+                            "department": item.get("admin2") or item.get("admin1") or "",
+                            "country_code": cc,
+                            "country": astro.country_display_name(cc, cat["name"], lang=resolved_lang),
+                            "flag": cat["flag"],
+                            "lat": round(lat, 4),
+                            "lon": round(lon, 4),
+                            "tz": cat["tz"],
+                            "population": pop if pop > 0 else None,
+                            "source": "geonames_live",
+                        })
+                        if len(results) >= limit:
+                            break
+        except Exception:
+            pass
+
+    return {
+        "query": q_clean,
+        "country_code": cc,
+        "count": len(results),
+        "results": results[:limit],
+    }
+
+
+@app.get("/locality/evaluate")
+async def evaluate_locality(
+    name: str = Query(..., description="Nom du village, quartier ou commune"),
+    lat: float = Query(...),
+    lon: float = Query(...),
+    country: str = Query("SN"),
+    region: str = Query(""),
+    department: str = Query(""),
+    kind: str = Query("Village"),
+    date: Optional[str] = None,
+    hijri_month: int = Query(9, ge=0, le=12),
+    day_offset: int = Query(1, ge=0, le=2),
+    tz: Optional[float] = None,
+    lang: Optional[str] = None,
+):
+    """Calcule scientifiquement (NASA JPL DE421, Yallop & Odeh) la visibilité du croissant pour un village ou quartier précis."""
+    d = _parse_date(date)
+    return await asyncio.to_thread(
+        astro.evaluate_single_locality,
+        name, lat, lon, country, region, department, kind, d, hijri_month, day_offset, tz, lang,
+    )
 
 
 @app.post("/auth/send-code")

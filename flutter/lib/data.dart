@@ -327,6 +327,55 @@ class Api {
     return _decode(r);
   }
 
+  static Future<Map<String, dynamic>> searchLocalities({
+    required String query,
+    required String countryCode,
+    String lang = 'fr',
+    int limit = 30,
+  }) async {
+    final r = await http
+        .get(buildUri('/localities/search', {
+          'q': query,
+          'country': countryCode,
+          'lang': lang,
+          'limit': '$limit',
+        }))
+        .timeout(const Duration(seconds: 20));
+    return _decode(r);
+  }
+
+  static Future<Map<String, dynamic>> evaluateLocality({
+    required String name,
+    required double lat,
+    required double lon,
+    required String countryCode,
+    String region = '',
+    String department = '',
+    String kind = 'Village',
+    required DateTime date,
+    required int hijriMonth,
+    required int dayOffset,
+    double? tz,
+    String lang = 'fr',
+  }) async {
+    final q = <String, String>{
+      'name': name,
+      'lat': '$lat',
+      'lon': '$lon',
+      'country': countryCode,
+      'region': region,
+      'department': department,
+      'kind': kind,
+      'date': isoDate(date),
+      'hijri_month': '$hijriMonth',
+      'day_offset': '$dayOffset',
+      'lang': lang,
+    };
+    if (tz != null) q['tz'] = '$tz';
+    final r = await http.get(buildUri('/locality/evaluate', q)).timeout(const Duration(seconds: 30));
+    return _decode(r);
+  }
+
   static Future<Map<String, dynamic>> worldTop5({
     required DateTime date,
     required int hijriMonth,

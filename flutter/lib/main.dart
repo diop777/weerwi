@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:firebase_auth/firebase_auth.dart';
@@ -37,7 +38,7 @@ class WeerWiApp extends StatelessWidget {
 
 enum _AppStage { login, verifyOtp, locationPermission, ready }
 
-enum _PhoneModal { none, dialPicker, langPicker, notifications, profile, bulletin, guestRestriction }
+enum _PhoneModal { none, dialPicker, langPicker, notifications, localitySearch, regionExplorer, profile, bulletin, guestRestriction }
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -109,7 +110,19 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   final TextEditingController _passCtrl = TextEditingController();
   final TextEditingController _otpCtrl = TextEditingController();
   final TextEditingController _countrySearchCtrl = TextEditingController();
+  final TextEditingController _localitySearchCtrl = TextEditingController();
+  final TextEditingController _regionFilterCtrl = TextEditingController();
   final ScrollController _mainScrollCtrl = ScrollController();
+
+  // État Recherche Universelle (Villages, Quartiers, Communes) & Explorateur Régional
+  Timer? _searchDebounce;
+  List<Map<String, dynamic>> _searchResults = [];
+  bool _searchingLocalities = false;
+  Map<String, dynamic>? _evaluatedLocality;
+  bool _evaluatingLocality = false;
+  Map<String, dynamic>? _exploringRegion;
+  String _selectedDeptFilter = 'ALL';
+  String _selectedKindFilter = 'ALL';
 
   List<DialCountry> _worldCountries = kWestAfricaDialCodes;
   String _continentFilter = 'ALL';
@@ -200,6 +213,9 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     _passCtrl.dispose();
     _otpCtrl.dispose();
     _countrySearchCtrl.dispose();
+    _localitySearchCtrl.dispose();
+    _regionFilterCtrl.dispose();
+    _searchDebounce?.cancel();
     _mainScrollCtrl.dispose();
     _float.dispose();
     _orbit.dispose();
@@ -438,6 +454,103 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   void _selectCity(City c) {
     setState(() => _city = c);
     _loadAllForCurrentCity();
+  }
+
+  void _openLocalitySearch() {
+    setState(() {
+      _modal = _PhoneModal.localitySearch;
+      _evaluatedLocality = null;
+    });
+    if (_searchResults.isEmpty) {
+      _runLocalitySearch(_localitySearchCtrl.text);
+    }
+  }
+
+  void _onLocalitySearchChanged(String q) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 280), () {
+      _runLocalitySearch(q);
+    });
+  }
+
+  Future<void> _runLocalitySearch(String query) async {
+    setState(() => _searchingLocalities = true);
+    try {
+      final res = await Api.searchLocalities(
+        query: query,
+        countryCode: _city.countryCode,
+        lang: _lang,
+        limit: 35,
+      );
+      if (mounted) {
+        setState(() {
+          _searchResults = ((res['results'] as List?) ?? []).cast<Map<String, dynamic>>();
+        });
+      }
+    } catch (_) {
+    } finally {
+      if (mounted) setState(() => _searchingLocalities = false);
+    }
+  }
+
+  Future<void> _evaluateSearchedLocality(Map<String, dynamic> loc) async {
+    setState(() {
+      _evaluatingLocality = true;
+      _evaluatedLocality = null;
+    });
+    try {
+      final res = await Api.evaluateLocality(
+        name: (loc['name'] as String?) ?? '',
+        lat: toD(loc['lat']) ?? _city.lat,
+        lon: toD(loc['lon']) ?? _city.lon,
+        countryCode: (loc['country_code'] as String?) ?? _city.countryCode,
+        region: (loc['region'] as String?) ?? '',
+        department: (loc['department'] as String?) ?? '',
+        kind: (loc['type'] as String?) ?? 'Village',
+        date: _date,
+        hijriMonth: _regionHijriMonth,
+        dayOffset: _regionDayOffset,
+        tz: toD(loc['tz']) ?? _city.tz,
+        lang: _lang,
+      );
+      if (mounted) {
+        setState(() => _evaluatedLocality = res);
+      }
+    } catch (_) {
+    } finally {
+      if (mounted) setState(() => _evaluatingLocality = false);
+    }
+  }
+
+  void _openRegionExplorer(Map<String, dynamic> reg, {String deptFilter = 'ALL'}) {
+    _regionFilterCtrl.clear();
+    setState(() {
+      _exploringRegion = reg;
+      _selectedDeptFilter = deptFilter;
+      _selectedKindFilter = 'ALL';
+      _modal = _PhoneModal.regionExplorer;
+    });
+  }
+
+  void _jumpToLocalityInObservatory(Map<String, dynamic> l, {String? fallbackRegion, String? overrideDateIso}) {
+    final chosen = City(
+      (l['name'] as String?) ?? _city.name,
+      _countryLabel,
+      (l['flag'] as String?) ?? _city.flag,
+      toD(l['lat']) ?? _city.lat,
+      toD(l['lon']) ?? _city.lon,
+      toD(l['tz']) ?? _city.tz,
+      (l['country_code'] as String?) ?? _city.countryCode,
+      (l['region'] as String?) ?? fallbackRegion ?? _city.region,
+    );
+    final parsedDate = DateTime.tryParse(overrideDateIso ?? (l['date'] as String?) ?? '');
+    setState(() {
+      _city = chosen;
+      if (parsedDate != null) _date = parsedDate;
+      _modal = _PhoneModal.none;
+    });
+    _switchTab(0);
+    _loadEvening();
   }
 
   void _loadAllForCurrentCity() {
@@ -1574,6 +1687,12 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       case _PhoneModal.notifications:
         content = _buildNotificationsModalCard();
         break;
+      case _PhoneModal.localitySearch:
+        content = _buildLocalitySearchModalCard();
+        break;
+      case _PhoneModal.regionExplorer:
+        content = _buildRegionExplorerModalCard();
+        break;
       case _PhoneModal.profile:
         content = _buildProfileModalCard();
         break;
@@ -1697,6 +1816,520 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             );
           }),
         ],
+      ),
+    );
+  }
+
+  Widget _buildLocalitySearchModalCard() {
+    final ev = _evaluatedLocality;
+    final evCol = ev != null ? verdictColor(ev['verdict_code'] as String?) : kGold;
+    return Container(
+      constraints: const BoxConstraints(maxHeight: 620),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: const Color(0xFF101432),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: kCyan.withOpacity(0.55), width: 1.4),
+        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.65), blurRadius: 24)],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.travel_explore_rounded, color: kCyan, size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  _tr(
+                    'Rechercher un village, quartier ou commune',
+                    'Search any village, district or commune',
+                  ),
+                  style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w900),
+                ),
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                onPressed: () => setState(() => _modal = _PhoneModal.none),
+                icon: const Icon(Icons.cancel_rounded, color: Colors.white70, size: 20),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 42,
+            child: TextField(
+              controller: _localitySearchCtrl,
+              autofocus: true,
+              onChanged: _onLocalitySearchChanged,
+              style: const TextStyle(color: Colors.white, fontSize: 13),
+              decoration: InputDecoration(
+                hintText: _tr(
+                  'Ex : Parcelles Assainies, Sakal, Léona, Touba…',
+                  'E.g. Parcelles Assainies, Sakal, Banjul…',
+                ),
+                hintStyle: const TextStyle(color: Colors.white38, fontSize: 12),
+                prefixIcon: const Icon(Icons.place_rounded, color: kGold, size: 17),
+                suffixIcon: _localitySearchCtrl.text.isNotEmpty
+                    ? IconButton(
+                        icon: const Icon(Icons.cancel_rounded, color: Colors.white54, size: 16),
+                        onPressed: () {
+                          _localitySearchCtrl.clear();
+                          _runLocalitySearch('');
+                        },
+                      )
+                    : null,
+                filled: true,
+                fillColor: Colors.white.withOpacity(0.06),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide(color: Colors.white.withOpacity(0.16)),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: const BorderSide(color: kCyan, width: 1.4),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            _tr(
+              '${_city.flag} Base complète ($_countryLabel) + recherche en direct sur tous les villages & quartiers',
+              '${_city.flag} Full database ($_countryLabel) + live search across all villages & districts',
+            ),
+            style: const TextStyle(color: Colors.white54, fontSize: 10.5),
+          ),
+          if (_evaluatingLocality) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: kGold.withOpacity(0.1),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: kGold.withOpacity(0.45)),
+              ),
+              child: Row(
+                children: [
+                  const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(color: kGold, strokeWidth: 2)),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      _tr('Calcul NASA JPL DE421 (Yallop & Odeh) sur cette localité…',
+                          'Computing NASA JPL DE421 (Yallop & Odeh) for this locality…'),
+                      style: const TextStyle(color: kGold, fontSize: 11.5, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ] else if (ev != null) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: evCol.withOpacity(0.12),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: evCol.withOpacity(0.7), width: 1.3),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '${ev['flag']} ${ev['name']} (${ev['type']})',
+                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 13.5),
+                        ),
+                      ),
+                      Pill((ev['verdict_text'] as String?) ?? '', evCol),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '${ev['department']} • ${ev['region']}  |  ${ev['date_label']} (${ev['hijri_target']})',
+                    style: const TextStyle(color: Colors.white70, fontSize: 10.5),
+                  ),
+                  const SizedBox(height: 5),
+                  Text(
+                    '🌅 ${_tr('Soleil', 'Sun')} : ${ev['sunset']}  •  🌙 ${_tr('Lune', 'Moon')} : ${ev['moonset']} '
+                    '(Lag ${ev['lag_minutes']}m)  •  Odeh V=${ev['odeh_v'] ?? '—'}  •  Yallop=${ev['yallop_code']}',
+                    style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 34,
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: kGold,
+                        foregroundColor: kInk,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                      onPressed: () => _jumpToLocalityInObservatory(ev),
+                      icon: const Icon(Icons.visibility_rounded, size: 14),
+                      label: Text(
+                        _tr('Ouvrir dans l’Observatoire', 'Open in Observatory'),
+                        style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 11.5),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          const Divider(height: 16, color: Colors.white12),
+          if (_searchingLocalities)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 20),
+              child: Center(child: CircularProgressIndicator(color: kCyan, strokeWidth: 2.2)),
+            )
+          else if (_searchResults.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 24),
+              child: Text(
+                _tr('Aucune localité trouvée pour cette recherche.', 'No locality found for this search.'),
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white54, fontSize: 12),
+              ),
+            )
+          else
+            Flexible(
+              child: ListView.separated(
+                shrinkWrap: true,
+                itemCount: _searchResults.length,
+                separatorBuilder: (_, __) => Divider(height: 1, color: Colors.white.withOpacity(0.06)),
+                itemBuilder: (context, i) {
+                  final loc = _searchResults[i];
+                  final isLive = loc['source'] == 'geonames_live';
+                  return InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () => _evaluateSearchedLocality(loc),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 9),
+                      child: Row(
+                        children: [
+                          Icon(
+                            isLive ? Icons.public_rounded : Icons.place_rounded,
+                            color: isLive ? kCyan : kGold,
+                            size: 17,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  (loc['name'] as String?) ?? '',
+                                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 13),
+                                ),
+                                Text(
+                                  '${loc['type']} • ${loc['department']} (${loc['region']})',
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(color: Colors.white60, fontSize: 10.5),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: kCyan.withOpacity(0.12),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: kCyan.withOpacity(0.45)),
+                            ),
+                            child: Text(
+                              _tr('Calculer', 'Check'),
+                              style: const TextStyle(color: kCyan, fontSize: 10, fontWeight: FontWeight.w900),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRegionExplorerModalCard() {
+    final reg = _exploringRegion;
+    if (reg == null) return const SizedBox.shrink();
+    final r = _regionsData;
+    final flag = (r?['flag'] as String?) ?? _city.flag;
+    final dateIso = (r?['date'] as String?) ?? isoDate(_date);
+    final depts = ((reg['departments'] as List?) ?? []).cast<Map<String, dynamic>>();
+    final allLocs = ((reg['localities'] as List?) ?? []).cast<Map<String, dynamic>>();
+    final q = _regionFilterCtrl.text.trim().toLowerCase();
+
+    final kindFilters = [
+      ('ALL', _tr('Tous', 'All')),
+      ('Quartier', _tr('Quartiers', 'Districts')),
+      ('Village', _tr('Villages', 'Villages')),
+      ('Commune', _tr('Communes', 'Communes')),
+    ];
+
+    final filtered = allLocs.where((l) {
+      if (_selectedDeptFilter != 'ALL' && (l['department'] as String? ?? '') != _selectedDeptFilter) {
+        return false;
+      }
+      if (_selectedKindFilter != 'ALL') {
+        final rawType = (l['raw_type'] as String? ?? l['type'] as String? ?? '').toLowerCase();
+        if (!rawType.contains(_selectedKindFilter.toLowerCase())) {
+          return false;
+        }
+      }
+      if (q.isNotEmpty) {
+        final hay = '${l['name']} ${l['department']} ${l['type']}'.toLowerCase();
+        if (!hay.contains(q)) return false;
+      }
+      return true;
+    }).toList();
+
+    return Container(
+      constraints: const BoxConstraints(maxHeight: 620),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: const Color(0xFF101432),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: kGold.withOpacity(0.55), width: 1.4),
+        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.65), blurRadius: 24)],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Text(flag, style: const TextStyle(fontSize: 18)),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _isEn ? '${reg['region']} Region' : 'Région de ${reg['region']}',
+                      style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w900),
+                    ),
+                    Text(
+                      _tr(
+                        '${allLocs.length} quartiers, communes & villages calculés individuellement',
+                        '${allLocs.length} districts, communes & villages individually calculated',
+                      ),
+                      style: const TextStyle(color: Colors.white60, fontSize: 10.5),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                onPressed: () => setState(() => _modal = _PhoneModal.none),
+                icon: const Icon(Icons.cancel_rounded, color: Colors.white70, size: 20),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 38,
+            child: TextField(
+              controller: _regionFilterCtrl,
+              onChanged: (_) => setState(() {}),
+              style: const TextStyle(color: Colors.white, fontSize: 12.5),
+              decoration: InputDecoration(
+                hintText: _tr('Filtrer un village, quartier ou commune…', 'Filter a village, district or commune…'),
+                hintStyle: const TextStyle(color: Colors.white38, fontSize: 11.5),
+                prefixIcon: const Icon(Icons.travel_explore_rounded, color: kCyan, size: 16),
+                filled: true,
+                fillColor: Colors.white.withOpacity(0.05),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(11),
+                  borderSide: BorderSide(color: Colors.white.withOpacity(0.14)),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(11),
+                  borderSide: const BorderSide(color: kGold, width: 1.3),
+                ),
+              ),
+            ),
+          ),
+          if (depts.length > 1) ...[
+            const SizedBox(height: 8),
+            SizedBox(
+              height: 28,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                children: [
+                  _miniChip(
+                    _tr('Tous (${allLocs.length})', 'All (${allLocs.length})'),
+                    _selectedDeptFilter == 'ALL',
+                    kGold,
+                    () => setState(() => _selectedDeptFilter = 'ALL'),
+                  ),
+                  ...depts.map((d) {
+                    final dname = (d['department'] as String?) ?? '';
+                    return Padding(
+                      padding: const EdgeInsets.only(left: 6),
+                      child: _miniChip(
+                        '$dname (${d['locality_count']})',
+                        _selectedDeptFilter == dname,
+                        kGold,
+                        () => setState(() => _selectedDeptFilter = dname),
+                      ),
+                    );
+                  }),
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: 6),
+          SizedBox(
+            height: 26,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: kindFilters.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 6),
+              itemBuilder: (context, idx) {
+                final kf = kindFilters[idx];
+                return _miniChip(
+                  kf.$2,
+                  _selectedKindFilter == kf.$1,
+                  kCyan,
+                  () => setState(() => _selectedKindFilter = kf.$1),
+                );
+              },
+            ),
+          ),
+          const Divider(height: 14, color: Colors.white12),
+          if (filtered.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 20),
+              child: Column(
+                children: [
+                  Text(
+                    _tr('Aucune localité dans ce filtre.', 'No locality matches this filter.'),
+                    style: const TextStyle(color: Colors.white60, fontSize: 12),
+                  ),
+                  const SizedBox(height: 8),
+                  TextButton.icon(
+                    onPressed: () {
+                      _localitySearchCtrl.text = _regionFilterCtrl.text;
+                      _openLocalitySearch();
+                      _runLocalitySearch(_localitySearchCtrl.text);
+                    },
+                    icon: const Icon(Icons.travel_explore_rounded, color: kCyan, size: 15),
+                    label: Text(
+                      _tr('Rechercher dans tous les villages du pays', 'Search all villages nationwide'),
+                      style: const TextStyle(color: kCyan, fontSize: 11.5, fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else
+            Flexible(
+              child: ListView.separated(
+                shrinkWrap: true,
+                itemCount: filtered.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 7),
+                itemBuilder: (context, i) {
+                  final l = filtered[i];
+                  final lCol = verdictColor(l['verdict_code'] as String?);
+                  return InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () => _jumpToLocalityInObservatory(
+                      l,
+                      fallbackRegion: reg['region'] as String?,
+                      overrideDateIso: dateIso,
+                    ),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+                      decoration: BoxDecoration(
+                        color: lCol.withOpacity(0.09),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: lCol.withOpacity(0.45)),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            l['verdict_code'] == 'naked_eye'
+                                ? Icons.check_circle_rounded
+                                : l['verdict_code'] == 'not_visible'
+                                    ? Icons.cancel_rounded
+                                    : Icons.remove_red_eye_rounded,
+                            size: 16,
+                            color: lCol,
+                          ),
+                          const SizedBox(width: 9),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        '${l['name']}',
+                                        style: const TextStyle(
+                                            color: Colors.white, fontWeight: FontWeight.w800, fontSize: 12.5),
+                                      ),
+                                    ),
+                                    Text(
+                                      '${l['type']}',
+                                      style: TextStyle(color: lCol, fontSize: 10, fontWeight: FontWeight.w800),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '${l['department']}  •  🌅 ${l['sunset']}  •  🌙 ${l['moonset']} '
+                                  '(Lag ${l['lag_minutes']}m)${l['odeh_v'] != null ? '  •  V=${l['odeh_v']}' : ''}',
+                                  style: const TextStyle(color: Colors.white70, fontSize: 10.5),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          const Icon(Icons.chevron_right_rounded, color: Colors.white54, size: 17),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _miniChip(String label, bool active, Color col, VoidCallback onTap) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(12),
+          color: active ? col : Colors.white.withOpacity(0.06),
+          border: Border.all(color: active ? col : Colors.white12),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: active ? kInk : Colors.white70,
+            fontSize: 10.5,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
       ),
     );
   }
@@ -4442,6 +5075,49 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                 color: kCyan,
               ),
               const SizedBox(height: 10),
+              // Barre de recherche dédiée (icône de recherche) pour tous les villages, quartiers, communes et villes
+              InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: _openLocalitySearch,
+                child: Container(
+                  height: 42,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.06),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: kCyan.withOpacity(0.5), width: 1.2),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.travel_explore_rounded, color: kCyan, size: 18),
+                      const SizedBox(width: 9),
+                      Expanded(
+                        child: Text(
+                          _tr(
+                            'Rechercher un village, quartier, commune…',
+                            'Search any village, district, commune…',
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: kGold.withOpacity(0.18),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: kGold.withOpacity(0.5)),
+                        ),
+                        child: Text(
+                          _tr('Villages', 'Villages'),
+                          style: const TextStyle(color: kGold, fontSize: 10, fontWeight: FontWeight.w900),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
               _buildSacredMonthGrid(
                 selectedMonth: _regionHijriMonth,
                 onSelect: (m) {
@@ -4608,108 +5284,129 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     final regs = ((r['regions'] as List?) ?? []).cast<Map<String, dynamic>>();
     final flag = (r['flag'] as String?) ?? _city.flag;
     final cname = _countryLabel;
+    final counts = (r['counts'] as Map<String, dynamic>?) ?? {};
+    final totalLocs = counts['total'] ?? 0;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SectionTitle(
-          '${_tr('RÉGIONS & LOCALITÉS DE VOTRE PAYS', 'REGIONS & LOCALITIES IN YOUR COUNTRY')} ($flag $cname)',
+          '${_tr('RÉGIONS, DÉPARTEMENTS & VILLAGES', 'REGIONS, DEPARTMENTS & VILLAGES')} ($flag $cname • $totalLocs)',
           icon: Icons.location_city_rounded,
           color: kGold,
         ),
         const SizedBox(height: 10),
         ...regs.map((reg) {
           final col = verdictColor(reg['verdict_code'] as String?);
-          final locs = ((reg['localities'] as List?) ?? []).cast<Map<String, dynamic>>();
+          final depts = ((reg['departments'] as List?) ?? []).cast<Map<String, dynamic>>();
+          final locCount = (reg['locality_count'] as int?) ?? ((reg['localities'] as List?)?.length ?? 0);
+          final deptCount = (reg['department_count'] as int?) ?? depts.length;
           return Container(
-            margin: const EdgeInsets.only(bottom: 12),
+            margin: const EdgeInsets.only(bottom: 10),
             child: Glass(
               accent: col,
               padding: const EdgeInsets.all(14),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Wrap(
-                    alignment: WrapAlignment.spaceBetween,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    spacing: 8,
-                    runSpacing: 6,
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        _isEn ? '$flag  ${reg['region']} Region' : '$flag  Région de ${reg['region']}',
-                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 14.5),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _isEn ? '$flag  ${reg['region']} Region' : '$flag  Région de ${reg['region']}',
+                              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 14.5),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              _isEn
+                                  ? '$deptCount dept(s) • $locCount districts, communes & villages'
+                                  : '$deptCount dép. • $locCount quartiers, communes & villages',
+                              style: const TextStyle(color: Colors.white60, fontSize: 11),
+                            ),
+                          ],
+                        ),
                       ),
+                      const SizedBox(width: 8),
                       Pill((reg['verdict_text'] as String?) ?? '', col),
                     ],
                   ),
                   const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: locs.map((l) {
-                      final lCol = verdictColor(l['verdict_code'] as String?);
-                      final vStr = l['odeh_v'] != null ? ' • V=${l['odeh_v']}' : '';
-                      return InkWell(
-                        borderRadius: BorderRadius.circular(12),
-                        onTap: () {
-                          final chosen = City(
-                            (l['name'] as String?) ?? '',
-                            cname,
-                            flag,
-                            toD(l['lat']) ?? _city.lat,
-                            toD(l['lon']) ?? _city.lon,
-                            toD(l['tz']) ?? _city.tz,
-                            _city.countryCode,
-                            (reg['region'] as String?) ?? '',
-                          );
-                          final parsedDate = DateTime.tryParse((r['date'] as String?) ?? '');
-                          setState(() {
-                            _city = chosen;
-                            if (parsedDate != null) _date = parsedDate;
-                          });
-                          _switchTab(0);
-                          _loadEvening();
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                          decoration: BoxDecoration(
-                            color: lCol.withOpacity(0.11),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: lCol.withOpacity(0.55)),
+                  // Départements cliquables (sans polluer avec les centaines de villages directement)
+                  if (depts.isNotEmpty) ...[
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: depts.map((d) {
+                        final dCol = verdictColor(d['verdict_code'] as String?);
+                        final dName = (d['department'] as String?) ?? '';
+                        final dCnt = d['locality_count'] ?? 0;
+                        return InkWell(
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: () => _openRegionExplorer(reg, deptFilter: dName),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: dCol.withOpacity(0.10),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: dCol.withOpacity(0.45)),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.place_rounded, size: 12, color: dCol),
+                                const SizedBox(width: 4),
+                                Text(
+                                  '$dName ($dCnt)',
+                                  style: const TextStyle(
+                                      color: Colors.white, fontSize: 11, fontWeight: FontWeight.w700),
+                                ),
+                              ],
+                            ),
                           ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '⭐ ${_tr('Point optimal', 'Best point')} : ${reg['best_locality']}'
+                          '${reg['odeh_v'] != null ? ' (V=${reg['odeh_v']})' : ''}',
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: Colors.white70, fontSize: 11),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      InkWell(
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: () => _openRegionExplorer(reg),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: kGold.withOpacity(0.16),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: kGold.withOpacity(0.55)),
+                          ),
+                          child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    l['verdict_code'] == 'naked_eye'
-                                        ? Icons.check_circle_rounded
-                                        : l['verdict_code'] == 'not_visible'
-                                            ? Icons.cancel_rounded
-                                            : Icons.remove_red_eye_rounded,
-                                    size: 13,
-                                    color: lCol,
-                                  ),
-                                  const SizedBox(width: 5),
-                                  Text(
-                                    '${l['name']}',
-                                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 12),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 2),
+                              const Icon(Icons.explore_rounded, size: 13, color: kGold),
+                              const SizedBox(width: 5),
                               Text(
-                                '${l['type']} • Lag ${l['lag_minutes']}m$vStr',
-                                style: const TextStyle(color: Colors.white60, fontSize: 10),
+                                _tr('Villages & quartiers', 'Villages & districts'),
+                                style: const TextStyle(color: kGold, fontSize: 10.5, fontWeight: FontWeight.w900),
                               ),
                             ],
                           ),
                         ),
-                      );
-                    }).toList(),
+                      ),
+                    ],
                   ),
                 ],
               ),
