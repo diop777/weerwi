@@ -60,6 +60,7 @@ enum _PhoneModal {
   reportSighting,
   legalInfo,
   deleteAccountConfirm,
+  qiblaFinder,
 }
 
 class HomeScreen extends StatefulWidget {
@@ -228,6 +229,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   String _legalMode = 'privacy';
   bool _nightVisionMode = false;
   bool _switchingCountryFromProfile = false;
+  double? _simulatedQiblaHeading;
+  bool _wasQiblaAligned = false;
   DateTime _nowUtc = DateTime.now().toUtc();
   Timer? _clockTimer;
 
@@ -254,7 +257,17 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     try {
       _compassSub = FlutterCompass.events?.listen((ev) {
         if (mounted && ev.heading != null) {
-          setState(() => _compassHeading = ev.heading);
+          final h = ev.heading!;
+          final qDeg = toD((_eveningData?['qibla'] as Map<String, dynamic>?)?['bearing_deg']);
+          if (_modal == _PhoneModal.qiblaFinder && qDeg != null) {
+            final delta = ((qDeg - h + 540) % 360) - 180;
+            final nowAligned = delta.abs() <= 6.0;
+            if (nowAligned && !_wasQiblaAligned) {
+              HapticFeedback.mediumImpact();
+            }
+            _wasQiblaAligned = nowAligned;
+          }
+          setState(() => _compassHeading = h);
         }
       });
     } catch (_) {}
@@ -2138,6 +2151,9 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       case _PhoneModal.deleteAccountConfirm:
         content = _buildDeleteAccountConfirmModalCard();
         break;
+      case _PhoneModal.qiblaFinder:
+        content = _buildQiblaFinderModalCard();
+        break;
       case _PhoneModal.none:
         return const SizedBox.shrink();
     }
@@ -3915,6 +3931,169 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     );
   }
 
+  Widget _buildQiblaFinderModalCard() {
+    final q = (_eveningData?['qibla'] as Map<String, dynamic>?) ?? {};
+    final qDeg = toD(q['bearing_deg']) ?? 74.0;
+    final hasRealCompass = _compassHeading != null;
+    final heading = _compassHeading ?? _simulatedQiblaHeading ?? 0.0;
+    final delta = ((qDeg - heading + 540) % 360) - 180;
+    final aligned = delta.abs() <= 6.0;
+
+    final String statusText;
+    final Color statusCol;
+    final IconData statusIcon;
+    if (aligned) {
+      statusText = _tr('Vous êtes face à la Qibla (La Mecque) !', 'You are facing the Qibla (Makkah)!');
+      statusCol = kGreen;
+      statusIcon = Icons.check_circle_rounded;
+    } else if (delta > 0) {
+      statusText = _tr('Tournez à droite vers la Kaaba', 'Turn right toward the Kaaba');
+      statusCol = kGold;
+      statusIcon = Icons.rotate_right_rounded;
+    } else {
+      statusText = _tr('Tournez à gauche vers la Kaaba', 'Turn left toward the Kaaba');
+      statusCol = kGold;
+      statusIcon = Icons.rotate_left_rounded;
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0E1330),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: (aligned ? kGreen : kGold).withOpacity(0.65), width: 1.5),
+        boxShadow: [
+          BoxShadow(color: Colors.black.withOpacity(0.7), blurRadius: 28),
+          if (aligned) BoxShadow(color: kGreen.withOpacity(0.28), blurRadius: 24),
+        ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              const Text('🕋', style: TextStyle(fontSize: 20)),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _tr('Direction Qibla • La Mecque', 'Qibla Direction • Makkah'),
+                      style: const TextStyle(color: Colors.white, fontSize: 14.5, fontWeight: FontWeight.w900),
+                    ),
+                    Text(
+                      '${_city.flag} ${_city.name}, $_countryLabel',
+                      style: const TextStyle(color: Colors.white60, fontSize: 11),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                onPressed: () => setState(() => _modal = _PhoneModal.none),
+                icon: const Icon(Icons.cancel_rounded, color: Colors.white70, size: 20),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          // Bandeau de posture clair (aucun chiffre technique à décoder !)
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 220),
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            decoration: BoxDecoration(
+              color: statusCol.withOpacity(0.16),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: statusCol.withOpacity(0.75), width: 1.3),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(statusIcon, color: statusCol, size: 18),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    statusText,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: statusCol, fontSize: 12.5, fontWeight: FontWeight.w900),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          // Cadran-montre avec aiguille & Kaaba dessinée
+          SizedBox(
+            width: 236,
+            height: 236,
+            child: CustomPaint(
+              painter: QiblaWatchPainter(
+                qiblaDeg: qDeg,
+                headingDeg: heading,
+                westLabel: _isEn ? 'W' : 'O',
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            _tr(
+              'Tenez votre téléphone à plat et tournez doucement jusqu’à aligner la Kaaba et l’aiguille tout en haut.',
+              'Hold your phone flat and turn slowly until the Kaaba aligns at the top.',
+            ),
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: Colors.white60, fontSize: 11, height: 1.35),
+          ),
+          if (!hasRealCompass) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: Colors.white.withOpacity(0.04),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Colors.white12),
+              ),
+              child: Column(
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        _tr('Tester la rotation du téléphone', 'Test phone rotation'),
+                        style: const TextStyle(color: Colors.white60, fontSize: 10.5, fontWeight: FontWeight.w700),
+                      ),
+                      InkWell(
+                        onTap: () => setState(() => _simulatedQiblaHeading = qDeg),
+                        child: Text(
+                          _tr('Aligner sur La Mecque', 'Align to Makkah'),
+                          style: const TextStyle(color: kGreen, fontSize: 10.5, fontWeight: FontWeight.w900),
+                        ),
+                      ),
+                    ],
+                  ),
+                  SliderTheme(
+                    data: SliderTheme.of(context).copyWith(
+                      trackHeight: 3,
+                      thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
+                    ),
+                    child: Slider(
+                      value: heading.clamp(0.0, 360.0),
+                      min: 0,
+                      max: 360,
+                      activeColor: aligned ? kGreen : kGold,
+                      inactiveColor: Colors.white12,
+                      onChanged: (v) => setState(() => _simulatedQiblaHeading = v),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _buildGuestRestrictionModalCard() {
     return Container(
       padding: const EdgeInsets.all(20),
@@ -4882,9 +5061,33 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                 ),
               ),
               if (qDeg != null)
-                Pill(
-                  '🕋 ${qDeg.toStringAsFixed(0)}°${qKm != null ? ' · $qKm km' : ''}',
-                  kGold,
+                InkWell(
+                  borderRadius: BorderRadius.circular(20),
+                  onTap: () => setState(() {
+                    _simulatedQiblaHeading = (qDeg + 35) % 360;
+                    _modal = _PhoneModal.qiblaFinder;
+                  }),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(colors: [kGoldDeep, kGold]),
+                      borderRadius: BorderRadius.circular(20),
+                      boxShadow: [BoxShadow(color: kGold.withOpacity(0.32), blurRadius: 10)],
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('🕋', style: TextStyle(fontSize: 13)),
+                        SizedBox(width: 5),
+                        Text(
+                          'Qibla',
+                          style: TextStyle(color: kInk, fontSize: 11.5, fontWeight: FontWeight.w900),
+                        ),
+                        SizedBox(width: 2),
+                        Icon(Icons.explore_rounded, size: 13, color: kInk),
+                      ],
+                    ),
+                  ),
                 ),
             ],
           ),
