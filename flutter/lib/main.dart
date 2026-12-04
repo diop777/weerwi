@@ -133,6 +133,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   Map<String, dynamic>? _worldTop5Data;
   bool _loadingWorldTop5 = false;
   bool _notifSubscribed = true;
+  bool _weatherNotifSubscribed = true;
   bool _notifUnread = true;
   List<Map<String, dynamic>> _notifFeed = [];
   bool _loadingNotifFeed = false;
@@ -630,9 +631,18 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         // Déclenche automatiquement une notification système push discrète aux abonnés (1 fois par session)
         if (_notifSubscribed && _notifUnread && alerts.isNotEmpty) {
           _notifUnread = false;
+          final preferred = alerts.firstWhere(
+            (a) {
+              final cat = (a['category'] as String?) ?? '';
+              final isWeather = cat.startsWith('country_weather');
+              if (isWeather && !_weatherNotifSubscribed) return false;
+              return true;
+            },
+            orElse: () => alerts.first,
+          );
           Future.delayed(const Duration(milliseconds: 2200), () {
             if (mounted && _stage == _AppStage.ready && _notifSubscribed && _activePushBanner == null) {
-              _triggerPushPreview(alerts.first);
+              _triggerPushPreview(preferred);
             }
           });
         }
@@ -643,6 +653,17 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     }
   }
 
+  List<String> _currentNotificationTopics() => [
+        'world_top5_hilal',
+        if (_weatherNotifSubscribed) 'country_weather_daily',
+        if (_weatherNotifSubscribed) 'country_weather_warning',
+        'sunset_observation_reminder',
+        'astronomical_conjunction',
+        'national_sentinel',
+        'weather_turbulence',
+        'white_days_full_moon',
+      ];
+
   Future<void> _toggleNotificationSubscription(bool value) async {
     setState(() => _notifSubscribed = value);
     try {
@@ -651,6 +672,20 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         countryCode: _city.countryCode,
         lang: _lang,
         enabled: value,
+        topics: _currentNotificationTopics(),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _toggleWeatherNotificationSubscription(bool value) async {
+    setState(() => _weatherNotifSubscribed = value);
+    try {
+      await Api.subscribeNotifications(
+        subscriberId: _authIdentity ?? 'device_${_city.countryCode}',
+        countryCode: _city.countryCode,
+        lang: _lang,
+        enabled: _notifSubscribed,
+        topics: _currentNotificationTopics(),
       );
     } catch (_) {}
   }
@@ -1659,6 +1694,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     final n = _activePushBanner;
     if (n == null) return const SizedBox.shrink();
     final col = levelColor(n['level'] as String?);
+    final cat = (n['category'] as String?) ?? '';
+    final isWeather = cat.startsWith('country_weather') || cat == 'weather_turbulence';
     return Positioned(
       top: 8,
       left: 10,
@@ -1669,7 +1706,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           borderRadius: BorderRadius.circular(18),
           onTap: () {
             setState(() => _activePushBanner = null);
-            _switchTab(2);
+            _switchTab(isWeather ? 0 : 2);
           },
           child: Container(
             padding: const EdgeInsets.all(12),
@@ -1690,9 +1727,15 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                   height: 34,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    gradient: const RadialGradient(colors: [Color(0xFFFFF4C2), kGoldDeep]),
+                    gradient: isWeather
+                        ? const RadialGradient(colors: [Color(0xFFB3F2FF), kCyan])
+                        : const RadialGradient(colors: [Color(0xFFFFF4C2), kGoldDeep]),
                   ),
-                  child: const Icon(Icons.nightlight_round, color: Color(0xFF14102A), size: 18),
+                  child: Icon(
+                    isWeather ? Icons.cloud_rounded : Icons.nightlight_round,
+                    color: const Color(0xFF14102A),
+                    size: 18,
+                  ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
@@ -2477,6 +2520,48 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               ],
             ),
           ),
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              color: Colors.white.withOpacity(0.05),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: _weatherNotifSubscribed ? kCyan.withOpacity(0.35) : Colors.white12),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  _weatherNotifSubscribed ? Icons.cloud_done_rounded : Icons.cloud_off_rounded,
+                  color: _weatherNotifSubscribed ? kCyan : Colors.white54,
+                  size: 18,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _tr('Alertes Météo par Pays', 'Country Weather Alerts'),
+                        style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700),
+                      ),
+                      Text(
+                        _tr(
+                          'Météo en direct & vigilances ($_countryLabel · 195 pays)',
+                          'Live weather & warnings ($_countryLabel · 195 countries)',
+                        ),
+                        style: const TextStyle(color: Colors.white54, fontSize: 10),
+                      ),
+                    ],
+                  ),
+                ),
+                Switch(
+                  value: _weatherNotifSubscribed,
+                  activeColor: kCyan,
+                  onChanged: _notifSubscribed ? _toggleWeatherNotificationSubscription : null,
+                ),
+              ],
+            ),
+          ),
           const SizedBox(height: 10),
           if (_loadingNotifFeed && alerts.isEmpty)
             Padding(
@@ -2848,6 +2933,48 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                   value: _notifSubscribed,
                   activeColor: kGreen,
                   onChanged: _toggleNotificationSubscription,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              color: Colors.white.withOpacity(0.05),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: _weatherNotifSubscribed ? kCyan.withOpacity(0.35) : Colors.white12),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  _weatherNotifSubscribed ? Icons.cloud_done_rounded : Icons.cloud_off_rounded,
+                  color: _weatherNotifSubscribed ? kCyan : Colors.white54,
+                  size: 18,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _tr('Alertes Météo par Pays', 'Country Weather Alerts'),
+                        style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700),
+                      ),
+                      Text(
+                        _tr(
+                          'Météo en direct & vigilances ($_countryLabel · 195 pays)',
+                          'Live weather & warnings ($_countryLabel · 195 countries)',
+                        ),
+                        style: const TextStyle(color: Colors.white54, fontSize: 10),
+                      ),
+                    ],
+                  ),
+                ),
+                Switch(
+                  value: _weatherNotifSubscribed,
+                  activeColor: kCyan,
+                  onChanged: _notifSubscribed ? _toggleWeatherNotificationSubscription : null,
                 ),
               ],
             ),

@@ -417,18 +417,39 @@ class Api {
     required String countryCode,
     required String lang,
     required bool enabled,
+    List<String>? topics,
   }) async {
+    final payload = <String, dynamic>{
+      'subscriber_id': subscriberId,
+      'country_code': countryCode,
+      'lang': lang,
+      'enabled': enabled,
+    };
+    if (topics != null) {
+      payload['topics'] = topics;
+    }
     final r = await http
         .post(
           buildUri('/notifications/subscribe'),
           headers: {'Content-Type': 'application/json'},
-          body: jsonEncode({
-            'subscriber_id': subscriberId,
-            'country_code': countryCode,
-            'lang': lang,
-            'enabled': enabled,
-          }),
+          body: jsonEncode(payload),
         )
+        .timeout(const Duration(seconds: 20));
+    return _decode(r);
+  }
+
+  static Future<Map<String, dynamic>> weatherAlerts({
+    required City city,
+    required String lang,
+  }) async {
+    final r = await http
+        .get(buildUri('/weather/alerts', {
+          'country_code': city.countryCode,
+          'city': city.name,
+          'lat': '${city.lat}',
+          'lon': '${city.lon}',
+          'lang': lang,
+        }))
         .timeout(const Duration(seconds: 20));
     return _decode(r);
   }
