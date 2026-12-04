@@ -130,6 +130,9 @@
       }
 
       return {
+        isSecureContext: function() {
+          return !!window.isSecureContext;
+        },
         needsPermission: function() {
           return typeof DeviceOrientationEvent !== 'undefined' &&
                  typeof DeviceOrientationEvent.requestPermission === 'function';
@@ -173,6 +176,6 @@
       };
     })();
   </script>
-  <script src="flutter_bootstrap.js?v=6.2" async></script>
+  <script src="flutter_bootstrap.js?v=6.3" async></script>
 </body>
 </html>

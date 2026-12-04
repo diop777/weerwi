@@ -1,5 +1,8 @@
 import 'dart:js_interop';
 
+@JS('weerwiCompass.isSecureContext')
+external bool _jsIsSecureContext();
+
 @JS('weerwiCompass.needsPermission')
 external bool _jsNeedsPermission();
 
@@ -14,6 +17,14 @@ external void _jsStop();
 
 /// Pont matériel Web vers deviceorientationabsolute / deviceorientation / AbsoluteOrientationSensor.
 class QiblaWebSensor {
+  static bool isSecureContext() {
+    try {
+      return _jsIsSecureContext();
+    } catch (_) {
+      return true;
+    }
+  }
+
   static bool needsPermission() {
     try {
       return _jsNeedsPermission();

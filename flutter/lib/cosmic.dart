@@ -1407,3 +1407,268 @@ class QiblaWatchPainter extends CustomPainter {
   bool shouldRepaint(covariant QiblaWatchPainter old) =>
       old.qiblaDeg != qiblaDeg || old.headingDeg != headingDeg || old.westLabel != westLabel;
 }
+
+/// Dessine une Kaaba reconnaissable (utilisée par les 3 modes Qibla)
+void drawKaabaIcon(Canvas canvas, Offset pos, double s, bool highlightGreen) {
+  canvas.drawCircle(
+    pos,
+    s * 1.55,
+    Paint()
+      ..shader = RadialGradient(
+        colors: [(highlightGreen ? kGreen : kGold).withOpacity(highlightGreen ? 0.85 : 0.45), Colors.transparent],
+      ).createShader(Rect.fromCircle(center: pos, radius: s * 1.55)),
+  );
+  final rect = Rect.fromCenter(center: pos, width: s * 1.38, height: s * 1.38);
+  final rrect = RRect.fromRectAndRadius(rect, Radius.circular(s * 0.18));
+  canvas.drawRRect(
+    rrect,
+    Paint()
+      ..shader = const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [Color(0xFF282834), Color(0xFF0A0A10)],
+      ).createShader(rect),
+  );
+  canvas.drawRRect(
+    rrect,
+    Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = highlightGreen ? 2.2 : 1.6
+      ..color = highlightGreen ? kGreen : kGold,
+  );
+  final bandTop = rect.top + rect.height * 0.24;
+  final bandRect = Rect.fromLTWH(rect.left + 1.5, bandTop, rect.width - 3.0, rect.height * 0.16);
+  canvas.drawRect(bandRect, Paint()..color = kGold);
+  final doorRect = Rect.fromLTWH(
+    rect.left + rect.width * 0.56,
+    rect.top + rect.height * 0.50,
+    rect.width * 0.22,
+    rect.height * 0.36,
+  );
+  canvas.drawRRect(
+    RRect.fromRectAndRadius(doorRect, const Radius.circular(1.5)),
+    Paint()..color = kGold.withOpacity(0.95),
+  );
+}
+
+// ═══════════════════════════ MODE 2 SANS BOUSSOLE : QIBLA PAR LE SOLEIL / LA LUNE (NASA DE421) ═══════════════════════════
+class QiblaSunMoonPainter extends CustomPainter {
+  final double qiblaDeg;
+  final double refAzimuthDeg; // Azimut réel du Soleil ou de la Lune en ce moment (NASA DE421)
+  final bool isSun; // true = Soleil, false = Lune
+
+  QiblaSunMoonPainter({
+    required this.qiblaDeg,
+    required this.refAzimuthDeg,
+    required this.isSun,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = size.center(Offset.zero);
+    final r = size.shortestSide / 2 - 18;
+    // Angle relatif de la Kaaba quand l'utilisateur fait face à l'astre (Soleil/Lune à 12h)
+    final relDelta = ((qiblaDeg - refAzimuthDeg + 540) % 360) - 180;
+    final relRad = (relDelta - 90) * math.pi / 180.0;
+    final kDir = Offset(math.cos(relRad), math.sin(relRad));
+
+    // Cadran cosmique
+    canvas.drawCircle(
+      c,
+      r,
+      Paint()
+        ..shader = const RadialGradient(
+          colors: [Color(0xFF1A2557), Color(0xFF090E25)],
+        ).createShader(Rect.fromCircle(center: c, radius: r)),
+    );
+    canvas.drawCircle(
+      c,
+      r,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.0
+        ..color = kGold.withOpacity(0.65),
+    );
+    canvas.drawCircle(
+      c,
+      r * 0.72,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.9
+        ..color = Colors.white.withOpacity(0.14),
+    );
+
+    // 24 graduations horaires discrètes
+    for (int i = 0; i < 24; i++) {
+      final a = (i * 15 - 90) * math.pi / 180.0;
+      final dir = Offset(math.cos(a), math.sin(a));
+      final isCard = i % 6 == 0;
+      canvas.drawLine(
+        c + dir * (r - (isCard ? 10 : 5)),
+        c + dir * (r - 1.5),
+        Paint()
+          ..color = isCard ? kGold : Colors.white24
+          ..strokeWidth = isCard ? 1.8 : 0.9,
+      );
+    }
+
+    // Arc de guidage depuis le Soleil/Lune (12h) vers la Kaaba
+    if (relDelta.abs() > 4) {
+      canvas.drawArc(
+        Rect.fromCircle(center: c, radius: r * 0.72),
+        -math.pi / 2,
+        relDelta * math.pi / 180.0,
+        false,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 3.5
+          ..strokeCap = StrokeCap.round
+          ..color = kGreen.withOpacity(0.82),
+      );
+    }
+
+    // Ligne pointillée verticale vers le Soleil / la Lune (devant l'utilisateur = 12h)
+    final bodyPos = Offset(c.dx, c.dy - r * 0.80);
+    canvas.drawLine(
+      c,
+      Offset(c.dx, c.dy - r * 0.62),
+      Paint()
+        ..color = (isSun ? kOrange : kCyan).withOpacity(0.55)
+        ..strokeWidth = 1.6,
+    );
+
+    // Astre de référence tout en haut (Soleil brillant ou Croissant lunaire)
+    if (isSun) {
+      canvas.drawCircle(
+        bodyPos,
+        18,
+        Paint()
+          ..shader = RadialGradient(
+            colors: [kOrange.withOpacity(0.75), Colors.transparent],
+          ).createShader(Rect.fromCircle(center: bodyPos, radius: 18)),
+      );
+      canvas.drawCircle(bodyPos, 10, Paint()..color = const Color(0xFFFFD66B));
+      canvas.drawCircle(bodyPos, 7.5, Paint()..color = const Color(0xFFFFF5CC));
+    } else {
+      canvas.drawCircle(
+        bodyPos,
+        16,
+        Paint()
+          ..shader = RadialGradient(
+            colors: [kCyan.withOpacity(0.55), Colors.transparent],
+          ).createShader(Rect.fromCircle(center: bodyPos, radius: 16)),
+      );
+      canvas.drawCircle(bodyPos, 9, Paint()..color = const Color(0xFFE6F4FF));
+      canvas.drawCircle(bodyPos + const Offset(4, -2), 7.5, Paint()..color = const Color(0xFF131B45));
+    }
+
+    // Flèche verte lumineuse vers la Kaaba (direction exacte pour prier)
+    final kaabaPos = c + kDir * (r * 0.78);
+    final perp = Offset(-kDir.dy, kDir.dx);
+    final tip = c + kDir * (r * 0.60);
+    final tail = c - kDir * (r * 0.18);
+    final arrow = Path()
+      ..moveTo(tip.dx, tip.dy)
+      ..lineTo(c.dx + perp.dx * 5.8, c.dy + perp.dy * 5.8)
+      ..lineTo(tail.dx, tail.dy)
+      ..lineTo(c.dx - perp.dx * 5.8, c.dy - perp.dy * 5.8)
+      ..close();
+    canvas.drawPath(
+      arrow,
+      Paint()
+        ..shader = const LinearGradient(
+          colors: [Color(0xFFB5FFE0), kGreen],
+        ).createShader(Rect.fromCircle(center: c, radius: r)),
+    );
+    drawKaabaIcon(canvas, kaabaPos, 14.5, true);
+
+    // Silhouette/point utilisateur au centre
+    canvas.drawCircle(c, 7.5, Paint()..color = kGreen);
+    canvas.drawCircle(c, 3.2, Paint()..color = const Color(0xFF07091C));
+  }
+
+  @override
+  bool shouldRepaint(covariant QiblaSunMoonPainter old) =>
+      old.qiblaDeg != qiblaDeg || old.refAzimuthDeg != refAzimuthDeg || old.isSun != isSun;
+}
+
+// ═══════════════════════════ MODE 3 SANS BOUSSOLE : FAISCEAU QIBLA SUR CARTE DE RUE ═══════════════════════════
+class QiblaMapOverlayPainter extends CustomPainter {
+  final double qiblaDeg;
+  final String westLabel;
+
+  QiblaMapOverlayPainter({
+    required this.qiblaDeg,
+    this.westLabel = 'O',
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = size.center(Offset.zero);
+    final qRad = (qiblaDeg - 90) * math.pi / 180.0;
+    final qDir = Offset(math.cos(qRad), math.sin(qRad));
+    final rayLen = math.min(size.width, size.height) * 0.41;
+    final kaabaPos = c + qDir * rayLen;
+
+    // Halo vert émeraude de la ligne géodésique vers La Mecque
+    canvas.drawLine(
+      c,
+      kaabaPos,
+      Paint()
+        ..color = kGreen.withOpacity(0.45)
+        ..strokeWidth = 10.0
+        ..strokeCap = StrokeCap.round
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5),
+    );
+    canvas.drawLine(
+      c,
+      kaabaPos,
+      Paint()
+        ..color = kGreen
+        ..strokeWidth = 3.6
+        ..strokeCap = StrokeCap.round,
+    );
+
+    // Flèche directionnelle à mi-chemin
+    final mid = c + qDir * (rayLen * 0.56);
+    final perp = Offset(-qDir.dy, qDir.dx);
+    final chev = Path()
+      ..moveTo(mid.dx + qDir.dx * 7, mid.dy + qDir.dy * 7)
+      ..lineTo(mid.dx - qDir.dx * 4 + perp.dx * 6, mid.dy - qDir.dy * 4 + perp.dy * 6)
+      ..lineTo(mid.dx - qDir.dx * 4 - perp.dx * 6, mid.dy - qDir.dy * 4 - perp.dy * 6)
+      ..close();
+    canvas.drawPath(chev, Paint()..color = Colors.white);
+
+    // Point utilisateur (votre maison / position au centre de la carte)
+    canvas.drawCircle(c, 15, Paint()..color = kCyan.withOpacity(0.28));
+    canvas.drawCircle(c, 8.5, Paint()..color = Colors.white);
+    canvas.drawCircle(c, 5.5, Paint()..color = const Color(0xFF157EFB));
+
+    // Kaaba dessinée au bout de la flèche verte
+    drawKaabaIcon(canvas, kaabaPos, 13.5, true);
+
+    // Petit repère Nord en haut à gauche (carte orientée Nord en haut)
+    const badgeCenter = Offset(22, 22);
+    canvas.drawCircle(badgeCenter, 13, Paint()..color = const Color(0xCC0A0E26));
+    canvas.drawCircle(
+      badgeCenter,
+      13,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2
+        ..color = kGold.withOpacity(0.75),
+    );
+    final tp = TextPainter(
+      text: const TextSpan(
+        text: 'N',
+        style: TextStyle(color: kCyan, fontSize: 10, fontWeight: FontWeight.w900),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    tp.paint(canvas, badgeCenter - Offset(tp.width / 2, tp.height / 2));
+  }
+
+  @override
+  bool shouldRepaint(covariant QiblaMapOverlayPainter old) =>
+      old.qiblaDeg != qiblaDeg || old.westLabel != westLabel;
+}

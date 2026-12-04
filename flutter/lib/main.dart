@@ -232,6 +232,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   bool _switchingCountryFromProfile = false;
   bool _wasQiblaAligned = false;
   bool _compassPermissionRequested = false;
+  int _qiblaMode = 0; // 0: Boussole directe, 1: Soleil/Lune (sans boussole), 2: Carte rue → Mecque (sans boussole)
   DateTime _nowUtc = DateTime.now().toUtc();
   Timer? _clockTimer;
 
@@ -3942,19 +3943,146 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     );
   }
 
+  String _qiblaRelativeHint(double relDelta, {required bool isSun}) {
+    final d = ((relDelta + 540) % 360) - 180;
+    if (isSun) {
+      if (d.abs() <= 22) return _tr('Face au Soleil (☀️) : la Kaaba est droit devant vous !', 'Face the Sun (☀️): the Kaaba is straight ahead!');
+      if (d > 22 && d <= 68) return _tr('Face au Soleil (☀️) : la Kaaba est légèrement sur votre droite', 'Face the Sun (☀️): the Kaaba is slightly to your right');
+      if (d > 68 && d <= 112) return _tr('Face au Soleil (☀️) : la Kaaba est sur votre droite', 'Face the Sun (☀️): the Kaaba is to your right');
+      if (d > 112 && d <= 158) return _tr('Face au Soleil (☀️) : la Kaaba est derrière vous à droite', 'Face the Sun (☀️): the Kaaba is behind you to the right');
+      if (d.abs() > 158) return _tr('Dos au Soleil (☀️) : la Kaaba est droit devant vous !', 'Turn your back to the Sun (☀️): the Kaaba is straight ahead!');
+      if (d < -112) return _tr('Face au Soleil (☀️) : la Kaaba est derrière vous à gauche', 'Face the Sun (☀️): the Kaaba is behind you to the left');
+      if (d < -68) return _tr('Face au Soleil (☀️) : la Kaaba est sur votre gauche', 'Face the Sun (☀️): the Kaaba is to your left');
+      return _tr('Face au Soleil (☀️) : la Kaaba est légèrement sur votre gauche', 'Face the Sun (☀️): the Kaaba is slightly to your left');
+    } else {
+      if (d.abs() <= 25) return _tr('Face à la Lune (🌙) : la Kaaba est droit devant vous !', 'Face the Moon (🌙): the Kaaba is straight ahead!');
+      if (d.abs() > 155) return _tr('Dos à la Lune (🌙) : la Kaaba est droit devant vous !', 'Turn your back to the Moon (🌙): the Kaaba is straight ahead!');
+      if (d > 0) return _tr('Face à la Lune (🌙) : la Kaaba est sur votre droite', 'Face the Moon (🌙): the Kaaba is to your right');
+      return _tr('Face à la Lune (🌙) : la Kaaba est sur votre gauche', 'Face the Moon (🌙): the Kaaba is to your left');
+    }
+  }
+
+  Widget _buildQiblaStreetMapWidget(double lat, double lon, double qiblaDeg) {
+    // Calcul exact des tuiles OpenStreetMap (zoom 16 = rues & immeubles du quartier)
+    const int zoom = 16;
+    final n = math.pow(2.0, zoom);
+    final latRad = lat * math.pi / 180.0;
+    final fx = (lon + 180.0) / 360.0 * n;
+    final fy = (1.0 - math.log(math.tan(latRad) + 1.0 / math.cos(latRad)) / math.pi) / 2.0 * n;
+    final tx = fx.floor();
+    final ty = fy.floor();
+    final subX = (fx - tx) * 256.0;
+    final subY = (fy - ty) * 256.0;
+    const double viewSize = 236.0;
+    // Décale la grille 3×3 (768×768) pour placer la position exacte de l'utilisateur au centre du cadre
+    final leftOffset = (viewSize / 2.0) - (256.0 + subX);
+    final topOffset = (viewSize / 2.0) - (256.0 + subY);
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(20),
+      child: Container(
+        width: viewSize,
+        height: viewSize,
+        decoration: BoxDecoration(
+          color: const Color(0xFF0E1630),
+          border: Border.all(color: kGreen.withOpacity(0.75), width: 1.8),
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Stack(
+          children: [
+            Positioned(
+              left: leftOffset,
+              top: topOffset,
+              width: 768,
+              height: 768,
+              child: ColorFiltered(
+                colorFilter: const ColorFilter.matrix([
+                  0.85, 0, 0, 0, -10,
+                  0, 0.88, 0, 0, -8,
+                  0, 0, 0.96, 0, 4,
+                  0, 0, 0, 1, 0,
+                ]),
+                child: Column(
+                  children: [
+                    for (int dy = -1; dy <= 1; dy++)
+                      Row(
+                        children: [
+                          for (int dx = -1; dx <= 1; dx++)
+                            Image.network(
+                              'https://tile.openstreetmap.org/$zoom/${tx + dx}/${ty + dy}.png',
+                              width: 256,
+                              height: 256,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, __, ___) => Container(
+                                width: 256,
+                                height: 256,
+                                color: const Color(0xFF151E3F),
+                              ),
+                            ),
+                        ],
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            Positioned.fill(
+              child: CustomPaint(
+                painter: QiblaMapOverlayPainter(
+                  qiblaDeg: qiblaDeg,
+                  westLabel: _isEn ? 'W' : 'O',
+                ),
+              ),
+            ),
+            Positioned(
+              right: 8,
+              bottom: 6,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: const Color(0xCC07091C),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: const Text('© OpenStreetMap', style: TextStyle(color: Colors.white60, fontSize: 8.5)),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildQiblaFinderModalCard() {
     final q = (_eveningData?['qibla'] as Map<String, dynamic>?) ?? {};
     final qDeg = toD(q['bearing_deg']) ?? 74.0;
+    final sunNowAz = toD(q['sun_now_az']) ?? toD(_eveningData?['sun_azimuth_deg']) ?? 255.0;
+    final sunNowAlt = toD(q['sun_now_alt']) ?? -10.0;
+    final moonNowAz = toD(q['moon_now_az']) ?? toD(_eveningData?['moon_azimuth_deg']) ?? 260.0;
+    final moonNowAlt = toD(q['moon_now_alt']) ?? -10.0;
+    final useSunRef = sunNowAlt > -4.0 || moonNowAlt <= 0.0;
+    final refAz = useSunRef ? sunNowAz : moonNowAz;
+
     final hasLiveSensor = _compassHeading != null;
     final heading = _compassHeading;
     final delta = heading != null ? (((qDeg - heading + 540) % 360) - 180) : 0.0;
-    final aligned = hasLiveSensor && delta.abs() <= 6.0;
+    final aligned = _qiblaMode == 0 && hasLiveSensor && delta.abs() <= 6.0;
     final needsIosPerm = kIsWeb && !hasLiveSensor && !_compassPermissionRequested && QiblaWebSensor.needsPermission();
+    final isSecure = !kIsWeb || QiblaWebSensor.isSecureContext();
 
     final String statusText;
     final Color statusCol;
     final IconData statusIcon;
-    if (aligned) {
+    if (_qiblaMode == 1) {
+      statusText = _qiblaRelativeHint(qDeg - refAz, isSun: useSunRef);
+      statusCol = kGreen;
+      statusIcon = useSunRef ? Icons.wb_sunny_rounded : Icons.nightlight_round;
+    } else if (_qiblaMode == 2) {
+      statusText = _tr(
+        'Flèche verte depuis votre rue vers La Mecque (sans boussole)',
+        'Green arrow from your exact street toward Makkah (no compass needed)',
+      );
+      statusCol = kGreen;
+      statusIcon = Icons.map_rounded;
+    } else if (aligned) {
       statusText = _tr('Vous êtes face à la Qibla (La Mecque) !', 'You are facing the Qibla (Makkah)!');
       statusCol = kGreen;
       statusIcon = Icons.check_circle_rounded;
@@ -3974,7 +4102,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
 
     return AnimatedContainer(
       duration: const Duration(milliseconds: 280),
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(15),
       decoration: BoxDecoration(
         gradient: aligned
             ? const LinearGradient(
@@ -4026,12 +4154,44 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               ),
             ],
           ),
+          const SizedBox(height: 8),
+          // 3 modes intégrés : fonctionne sur 100% des téléphones & ordinateurs (avec ou sans puce boussole !)
+          Row(
+            children: [
+              Expanded(
+                child: _miniChip(
+                  '🧭 ${_tr('Boussole', 'Compass')}',
+                  _qiblaMode == 0,
+                  aligned ? kGreen : kCyan,
+                  () => setState(() => _qiblaMode = 0),
+                ),
+              ),
+              const SizedBox(width: 5),
+              Expanded(
+                child: _miniChip(
+                  '☀️ ${_tr('Soleil / Lune', 'Sun / Moon')}',
+                  _qiblaMode == 1,
+                  kGold,
+                  () => setState(() => _qiblaMode = 1),
+                ),
+              ),
+              const SizedBox(width: 5),
+              Expanded(
+                child: _miniChip(
+                  '🗺️ ${_tr('Carte', 'Street Map')}',
+                  _qiblaMode == 2,
+                  kGreen,
+                  () => setState(() => _qiblaMode = 2),
+                ),
+              ),
+            ],
+          ),
           const SizedBox(height: 10),
-          // Bandeau de posture (vert vif dès que l'aiguille atteint la Kaaba)
+          // Bandeau de posture clair (aucun chiffre technique)
           AnimatedContainer(
             duration: const Duration(milliseconds: 240),
             width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
             decoration: BoxDecoration(
               color: aligned ? kGreen.withOpacity(0.28) : statusCol.withOpacity(0.15),
               borderRadius: BorderRadius.circular(14),
@@ -4040,15 +4200,15 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(statusIcon, color: aligned ? Colors.white : statusCol, size: 18),
-                const SizedBox(width: 8),
+                Icon(statusIcon, color: aligned ? Colors.white : statusCol, size: 17),
+                const SizedBox(width: 7),
                 Flexible(
                   child: Text(
                     statusText,
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       color: aligned ? Colors.white : statusCol,
-                      fontSize: 12.5,
+                      fontSize: 11.8,
                       fontWeight: FontWeight.w900,
                     ),
                   ),
@@ -4056,97 +4216,177 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               ],
             ),
           ),
-          const SizedBox(height: 14),
-          // Cadran-montre fixe (N/E/S/O) + Kaaba à sa vraie direction + Aiguille libre suivant l'appareil
-          SizedBox(
-            width: 240,
-            height: 240,
-            child: CustomPaint(
-              painter: QiblaWatchPainter(
-                qiblaDeg: qDeg,
-                headingDeg: heading,
-                westLabel: _isEn ? 'W' : 'O',
-              ),
-            ),
-          ),
-          const SizedBox(height: 10),
-          Text(
-            _tr(
-              'Tenez votre appareil à plat et tournez jusqu’à ce que l’aiguille rejoigne la Kaaba. Tout le bloc passe en vert une fois aligné.',
-              'Hold your device flat and rotate until the needle reaches the Kaaba. The entire card turns green when aligned.',
-            ),
-            textAlign: TextAlign.center,
-            style: TextStyle(color: aligned ? Colors.white : Colors.white70, fontSize: 11, height: 1.35),
-          ),
-          const SizedBox(height: 10),
-          if (hasLiveSensor)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              decoration: BoxDecoration(
-                color: (aligned ? Colors.white : kCyan).withOpacity(0.14),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: (aligned ? kGreen : kCyan).withOpacity(0.55)),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.sensors_rounded, size: 14, color: aligned ? Colors.white : kCyan),
-                  const SizedBox(width: 6),
-                  Text(
-                    _tr('Capteur boussole actif en direct', 'Live compass sensor active'),
-                    style: TextStyle(
-                      color: aligned ? Colors.white : kCyan,
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ],
+          const SizedBox(height: 12),
+          // Visualisation selon le mode actif
+          if (_qiblaMode == 0)
+            SizedBox(
+              width: 232,
+              height: 232,
+              child: CustomPaint(
+                painter: QiblaWatchPainter(
+                  qiblaDeg: qDeg,
+                  headingDeg: heading,
+                  westLabel: _isEn ? 'W' : 'O',
+                ),
               ),
             )
-          else if (needsIosPerm)
+          else if (_qiblaMode == 1)
             SizedBox(
-              height: 36,
-              child: ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: kGold,
-                  foregroundColor: kInk,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-                ),
-                onPressed: () async {
-                  await QiblaWebSensor.requestPermission();
-                  QiblaWebSensor.start(_onCompassHeading);
-                  if (mounted) setState(() => _compassPermissionRequested = true);
-                },
-                icon: const Icon(Icons.explore_rounded, size: 16),
-                label: Text(
-                  _tr('Activer le capteur boussole', 'Enable Compass Sensor'),
-                  style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900),
+              width: 232,
+              height: 232,
+              child: CustomPaint(
+                painter: QiblaSunMoonPainter(
+                  qiblaDeg: qDeg,
+                  refAzimuthDeg: refAz,
+                  isSun: useSunRef,
                 ),
               ),
             )
           else
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-              decoration: BoxDecoration(
-                color: Colors.white.withOpacity(0.05),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: Colors.white12),
+            _buildQiblaStreetMapWidget(_city.lat, _city.lon, qDeg),
+          const SizedBox(height: 9),
+          if (_qiblaMode == 0) ...[
+            Text(
+              _tr(
+                'Tenez votre appareil à plat et tournez jusqu’à ce que l’aiguille rejoigne la Kaaba. Tout le bloc passe en vert une fois aligné.',
+                'Hold your device flat and rotate until the needle reaches the Kaaba. The entire card turns green when aligned.',
               ),
-              child: Row(
-                children: [
-                  const Icon(Icons.info_outline_rounded, size: 14, color: Colors.white54),
-                  const SizedBox(width: 7),
-                  Expanded(
-                    child: Text(
-                      _tr(
-                        'Aucun capteur boussole magnétique détecté sur cet appareil. Ouvrez WeerWi sur votre téléphone ou un appareil muni d’une boussole pour la rotation en direct.',
-                        'No magnetic compass sensor detected on this device. Open WeerWi on a smartphone or sensor-equipped device for live rotation.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: aligned ? Colors.white : Colors.white70, fontSize: 10.8, height: 1.32),
+            ),
+            const SizedBox(height: 9),
+            if (hasLiveSensor)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: (aligned ? Colors.white : kCyan).withOpacity(0.14),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: (aligned ? kGreen : kCyan).withOpacity(0.55)),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.sensors_rounded, size: 14, color: aligned ? Colors.white : kCyan),
+                    const SizedBox(width: 6),
+                    Text(
+                      _tr('Capteur boussole actif en direct', 'Live compass sensor active'),
+                      style: TextStyle(
+                        color: aligned ? Colors.white : kCyan,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
                       ),
-                      style: const TextStyle(color: Colors.white54, fontSize: 10, height: 1.3),
                     ),
+                  ],
+                ),
+              )
+            else if (needsIosPerm)
+              SizedBox(
+                height: 36,
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: kGold,
+                    foregroundColor: kInk,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
                   ),
-                ],
+                  onPressed: () async {
+                    await QiblaWebSensor.requestPermission();
+                    QiblaWebSensor.start(_onCompassHeading);
+                    if (mounted) setState(() => _compassPermissionRequested = true);
+                  },
+                  icon: const Icon(Icons.explore_rounded, size: 16),
+                  label: Text(
+                    _tr('Activer le capteur boussole', 'Enable Compass Sensor'),
+                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900),
+                  ),
+                ),
+              )
+            else
+              Container(
+                padding: const EdgeInsets.all(9),
+                decoration: BoxDecoration(
+                  color: Colors.white.withOpacity(0.05),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: kGold.withOpacity(0.32)),
+                ),
+                child: Column(
+                  children: [
+                    Text(
+                      !isSecure
+                          ? _tr(
+                              'Navigateur en HTTP : les téléphones exigent HTTPS ou l’app mobile pour la boussole. Utilisez dès maintenant Soleil/Lune ou la Carte ci-dessous (sans boussole) !',
+                              'No compass chip detected (or HTTP browser). No need to install another app — use Sun/Moon or Street Map right here!',
+                            )
+                          : _tr(
+                              'Aucune puce boussole détectée sur cet appareil. Pas besoin de télécharger une autre app : utilisez Soleil/Lune ou la Carte ci-dessous !',
+                              'No compass chip detected (or HTTP browser). No need to install another app — use Sun/Moon or Street Map right here!',
+                            ),
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.white70, fontSize: 10.2, height: 1.3),
+                    ),
+                    const SizedBox(height: 7),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: () => setState(() => _qiblaMode = 1),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(vertical: 6),
+                              decoration: BoxDecoration(
+                                color: kGold.withOpacity(0.16),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: kGold.withOpacity(0.65)),
+                              ),
+                              child: Text(
+                                '☀️ ${_tr('Soleil / Lune', 'Sun / Moon')}',
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(color: kGold, fontSize: 10.5, fontWeight: FontWeight.w900),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: () => setState(() => _qiblaMode = 2),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(vertical: 6),
+                              decoration: BoxDecoration(
+                                color: kGreen.withOpacity(0.16),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: kGreen.withOpacity(0.65)),
+                              ),
+                              child: Text(
+                                '🗺️ ${_tr('Carte', 'Street Map')}',
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(color: kGreen, fontSize: 10.5, fontWeight: FontWeight.w900),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
+          ] else if (_qiblaMode == 1)
+            Text(
+              _tr(
+                '100 % autonome (NASA JPL DE421) — fonctionne sur tous les téléphones même sans capteur boussole.',
+                '100% self-contained (NASA JPL DE421) — works on every phone even without a compass chip.',
+              ),
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.white70, fontSize: 10.5, height: 1.3),
+            )
+          else
+            Text(
+              _tr(
+                'Repérez votre rue ou un bâtiment voisin sur la carte : la flèche verte pointe directement vers La Mecque (fonctionne jour et nuit, sans boussole).',
+                'Spot your street or a nearby landmark on the map: the green arrow points straight to Makkah (works day & night, no compass needed).',
+              ),
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.white70, fontSize: 10.5, height: 1.3),
             ),
         ],
       ),

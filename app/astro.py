@@ -260,6 +260,21 @@ def prayer_times_and_qibla(lat: float, lon: float, d: dt.date, off: float, sunse
     maghrib_str = hm(sunset_t, off) if sunset_t is not None else _fmt_hhmm((solar_noon + ha_sun) if ha_sun else 18.0)
     isha_h = (solar_noon + ha_isha) if ha_isha is not None else ((solar_noon + ha_sun + 1.25) if ha_sun else 19.5)
 
+    # Position actuelle en temps réel du Soleil et de la Lune (NASA JPL DE421) pour le mode Qibla sans boussole
+    sun_now_az, sun_now_alt = None, None
+    moon_now_az, moon_now_alt = None, None
+    try:
+        t_now = ts.now()
+        o_now = observer(lat, lon).at(t_now)
+        s_alt, s_az, _ = o_now.observe(SUN).apparent().altaz()
+        m_alt, m_az, _ = o_now.observe(MOON).apparent().altaz()
+        sun_now_az = round(float(s_az.degrees), 1)
+        sun_now_alt = round(float(s_alt.degrees), 1)
+        moon_now_az = round(float(m_az.degrees), 1)
+        moon_now_alt = round(float(m_alt.degrees), 1)
+    except Exception:
+        pass
+
     return {
         "prayers": {
             "fajr": _fmt_hhmm(fajr_h),
@@ -272,6 +287,10 @@ def prayer_times_and_qibla(lat: float, lon: float, d: dt.date, off: float, sunse
         "qibla": {
             "bearing_deg": round(qibla_deg, 1),
             "distance_km": qibla_km,
+            "sun_now_az": sun_now_az,
+            "sun_now_alt": sun_now_alt,
+            "moon_now_az": moon_now_az,
+            "moon_now_alt": moon_now_alt,
         },
     }
 
