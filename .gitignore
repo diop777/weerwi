@@ -15,3 +15,9 @@ flutter/.packages
 
 app/weerwi.db
 app/.pytest_cache/
+app/.weerwi_jwt.key
+
+# Android signing secrets (never commit!)
+*.jks
+*.keystore
+flutter/android/key.properties

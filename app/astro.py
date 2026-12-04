@@ -206,11 +206,49 @@ def _fmt_hhmm(hours_float: float | None) -> str | None:
     return f"{total_min // 60:02d}:{total_min % 60:02d}"
 
 
-def prayer_times_and_qibla(lat: float, lon: float, d: dt.date, off: float, sunset_t=None) -> dict:
+PRAYER_METHODS = {
+    "mwl": {"fajr": 18.0, "isha": 17.0, "isha_min": None, "label_fr": "Ligue Islamique (MWL)", "label_en": "Muslim World League (MWL)"},
+    "umm_al_qura": {"fajr": 18.5, "isha": None, "isha_min": 90.0, "label_fr": "Umm al-Qura (La Mecque)", "label_en": "Umm al-Qura (Makkah)"},
+    "isna": {"fajr": 15.0, "isha": 15.0, "isha_min": None, "label_fr": "ISNA (Amérique du Nord)", "label_en": "ISNA (North America)"},
+    "egypt": {"fajr": 19.5, "isha": 17.5, "isha_min": None, "label_fr": "Autorité d'Égypte", "label_en": "Egyptian Authority"},
+    "karachi": {"fajr": 18.0, "isha": 18.0, "isha_min": None, "label_fr": "Univ. de Karachi", "label_en": "Univ. of Karachi"},
+    "uoif": {"fajr": 12.0, "isha": 12.0, "isha_min": None, "label_fr": "UOIF (12°)", "label_en": "UOIF (12°)"},
+}
+
+
+def resolve_prayer_method(method: str | None = None, country_code: str | None = None) -> str:
+    m = (method or "auto").strip().lower()
+    if m in PRAYER_METHODS:
+        return m
+    cc = (country_code or "").upper()
+    if cc in ("US", "CA"):
+        return "isna"
+    if cc in ("SA", "AE", "QA", "KW", "BH", "OM", "YE", "JO"):
+        return "umm_al_qura"
+    if cc in ("EG", "SD", "LY", "SY", "LB", "PS", "IQ"):
+        return "egypt"
+    if cc in ("PK", "IN", "BD", "AF"):
+        return "karachi"
+    return "mwl"
+
+
+def prayer_times_and_qibla(
+    lat: float,
+    lon: float,
+    d: dt.date,
+    off: float,
+    sunset_t=None,
+    method: str = "auto",
+    country_code: str | None = None,
+    lang: str = "fr",
+) -> dict:
     """
-    Calcule les 5 horaires de prière scientifiques (Fajr 18°, Lever, Dhuhr, Asr Shafi'i,
-    Maghrib = coucher exact NASA DE421, Isha 17°) et la direction exacte de la Qibla vers La Mecque.
+    Calcule les 5 horaires de prière scientifiques selon la méthode officielle choisie
+    (MWL, Umm al-Qura, ISNA, Égypte, Karachi, UOIF — Maghrib = coucher exact NASA DE421)
+    et la direction exacte de la Qibla vers La Mecque.
     """
+    eff_method = resolve_prayer_method(method, country_code)
+    mcfg = PRAYER_METHODS[eff_method]
     # Direction exacte de la Qibla (formule grand cercle sphérique vers la Kaaba : 21.4225°N, 39.8262°E)
     kaaba_lat = math.radians(21.4225)
     kaaba_lon = math.radians(39.8262)
@@ -246,8 +284,8 @@ def prayer_times_and_qibla(lat: float, lon: float, d: dt.date, off: float, sunse
         return math.degrees(math.acos(cos_ha)) / 15.0
 
     ha_sun = _hour_angle_for_alt(-0.833)
-    ha_fajr = _hour_angle_for_alt(-18.0)
-    ha_isha = _hour_angle_for_alt(-17.0)
+    ha_fajr = _hour_angle_for_alt(-float(mcfg["fajr"]))
+    ha_isha = _hour_angle_for_alt(-float(mcfg["isha"])) if mcfg["isha"] is not None else None
 
     # Asr (Shafi'i / standard : longueur d'ombre = 1 + tan(|lat - decl|))
     asr_alt = math.degrees(math.atan(1.0 / (1.0 + math.tan(abs(lat_r - decl)))))
@@ -257,8 +295,12 @@ def prayer_times_and_qibla(lat: float, lon: float, d: dt.date, off: float, sunse
     sunrise_h = (solar_noon - ha_sun) if ha_sun is not None else 6.0
     dhuhr_h = solar_noon + (1.0 / 60.0)
     asr_h = (solar_noon + ha_asr) if ha_asr is not None else (solar_noon + 3.5)
-    maghrib_str = hm(sunset_t, off) if sunset_t is not None else _fmt_hhmm((solar_noon + ha_sun) if ha_sun else 18.0)
-    isha_h = (solar_noon + ha_isha) if ha_isha is not None else ((solar_noon + ha_sun + 1.25) if ha_sun else 19.5)
+    sunset_h_local = (t_to_local(sunset_t, off).hour + t_to_local(sunset_t, off).minute / 60.0) if sunset_t is not None else ((solar_noon + ha_sun) if ha_sun else 18.0)
+    maghrib_str = hm(sunset_t, off) if sunset_t is not None else _fmt_hhmm(sunset_h_local)
+    if mcfg["isha_min"] is not None:
+        isha_h = sunset_h_local + (float(mcfg["isha_min"]) / 60.0)
+    else:
+        isha_h = (solar_noon + ha_isha) if ha_isha is not None else (sunset_h_local + 1.25)
 
     # Position actuelle en temps réel du Soleil et de la Lune (NASA JPL DE421) pour le mode Qibla sans boussole
     sun_now_az, sun_now_alt = None, None
@@ -283,6 +325,8 @@ def prayer_times_and_qibla(lat: float, lon: float, d: dt.date, off: float, sunse
             "asr": _fmt_hhmm(asr_h),
             "maghrib": maghrib_str,
             "isha": _fmt_hhmm(isha_h),
+            "method_code": eff_method,
+            "method_label": mcfg["label_en"] if lang == "en" else mcfg["label_fr"],
         },
         "qibla": {
             "bearing_deg": round(qibla_deg, 1),
@@ -743,7 +787,15 @@ def _nearest(times, ref):
     return min(times, key=lambda t: abs(t.tt - ref.tt)) if times else None
 
 
-def evening_report(lat: float, lon: float, d: dt.date, off: float, lang: str = "fr") -> dict:
+def evening_report(
+    lat: float,
+    lon: float,
+    d: dt.date,
+    off: float,
+    lang: str = "fr",
+    prayer_method: str = "auto",
+    country_code: str | None = None,
+) -> dict:
     lang = resolve_lang(lang)
     is_en = lang == "en"
     obs = observer(lat, lon)
@@ -924,7 +976,16 @@ def evening_report(lat: float, lon: float, d: dt.date, off: float, lang: str = "
                 turb_level = "Atmosphère stable (faible extinction)"
                 turb_note = f"Masse d'air faible ({airmass}×) à {alt_deg:.1f}° de hauteur : très peu de turbulence atmosphérique."
 
-    pq = prayer_times_and_qibla(lat, lon, d, off, sunset_t=sunset)
+    pq = prayer_times_and_qibla(
+        lat,
+        lon,
+        d,
+        off,
+        sunset_t=sunset,
+        method=prayer_method,
+        country_code=country_code,
+        lang=lang,
+    )
 
     return {
         "date": d.isoformat(),

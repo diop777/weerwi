@@ -20,6 +20,7 @@ import astro
 import db
 import notif_i18n
 import push_service
+import security
 
 # Cache en mémoire des localités découvertes en direct par région pour les 195 pays du monde
 _LIVE_REGION_LOCALITIES_CACHE: dict[tuple[str, str, str], list[dict]] = {}
@@ -55,8 +56,8 @@ async def _lifespan(app_instance: FastAPI):
 app = FastAPI(
     title="WeerWi API",
     description="Observatoire scientifique mondial du croissant lunaire sur les 5 continents "
-                "(NASA JPL DE421, critères Yallop & Odeh, Top 5 mondial, alertes météo 195 pays, 13 langues)",
-    version="5.0.0",
+                "(NASA JPL DE421, critères Yallop & Odeh, Top 5 mondial, Qibla 3 modes, alertes météo 195 pays, 13 langues)",
+    version="7.0.0",
     lifespan=_lifespan,
 )
 
@@ -77,11 +78,17 @@ app.add_middleware(
 
 
 @app.middleware("http")
-async def disable_browser_cache(request, call_next):
+async def security_and_cache_headers(request, call_next):
     response = await call_next(request)
     response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     response.headers["Pragma"] = "no-cache"
     response.headers["Expires"] = "0"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "SAMEORIGIN"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "geolocation=(self), magnetometer=(self), gyroscope=(self), accelerometer=(self)"
+    if request.url.scheme == "https" or request.headers.get("x-forwarded-proto", "").lower() == "https":
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     return response
 
 # ─────────────────────────── Météo (Open-Meteo, gratuit) ───────────────────────────
@@ -448,6 +455,7 @@ class MoonRequest(BaseModel):
     utc_offset: Optional[float] = None
     lang: Optional[str] = "fr"
     country_code: Optional[str] = None
+    prayer_method: Optional[str] = "auto"
 
 
 class SendOtpRequest(BaseModel):
@@ -1198,28 +1206,81 @@ async def evaluate_locality(
     )
 
 
+async def _deliver_otp_production(contact: str, code: str, channel: str, first_name: str = "") -> str:
+    """Envoie un vrai OTP par Twilio SMS ou Resend E-mail si les clés d'environnement sont configurées."""
+    if channel == "sms":
+        sid = os.environ.get("TWILIO_ACCOUNT_SID", "").strip()
+        tok = os.environ.get("TWILIO_AUTH_TOKEN", "").strip()
+        frm = os.environ.get("TWILIO_FROM_NUMBER", "").strip()
+        if sid and tok and frm:
+            try:
+                async with httpx.AsyncClient() as client:
+                    r = await client.post(
+                        f"https://api.twilio.com/2010-04-01/Accounts/{sid}/Messages.json",
+                        auth=(sid, tok),
+                        data={
+                            "From": frm,
+                            "To": contact,
+                            "Body": f"WeerWi : votre code de vérification est {code} (valide 15 min).",
+                        },
+                        timeout=8,
+                    )
+                    if 200 <= r.status_code < 300:
+                        return "twilio"
+            except Exception:
+                pass
+    else:
+        api_key = os.environ.get("RESEND_API_KEY", "").strip()
+        sender = os.environ.get("RESEND_FROM", "WeerWi <noreply@weerwi.app>").strip()
+        if api_key and "@" in contact:
+            try:
+                greet = f"Bonjour {first_name}," if first_name else "Bonjour,"
+                async with httpx.AsyncClient() as client:
+                    r = await client.post(
+                        "https://api.resend.com/emails",
+                        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                        json={
+                            "from": sender,
+                            "to": [contact],
+                            "subject": f"WeerWi — Votre code de vérification : {code}",
+                            "html": f"<p>{greet}</p><p>Votre code de vérification WeerWi est : <strong style='font-size:20px'>{code}</strong> (valide 15 minutes).</p>",
+                        },
+                        timeout=8,
+                    )
+                    if 200 <= r.status_code < 300:
+                        return "resend"
+            except Exception:
+                pass
+    return "preview"
+
+
 @app.post("/auth/send-code")
 async def auth_send_code(req: SendOtpRequest, request: Request):
-    """Génère, persiste en SQLite et envoie un code de vérification à 6 chiffres par SMS ou E-mail."""
+    """Génère, persiste en SQLite et envoie un code de vérification à 6 chiffres par SMS (Twilio) ou E-mail (Resend)."""
     _check_rate_limit(request, "otp", max_calls=8, window_sec=60)
     key = req.contact.strip().lower()
     if not key:
         raise HTTPException(400, "Contact manquant.")
     code = f"{random.randint(100000, 999999)}"
     db.save_otp(key, code, req.first_name, req.last_name, req.channel)
+    delivery_mode = await _deliver_otp_production(req.contact.strip(), code, req.channel, req.first_name)
     channel_label = "SMS" if req.channel == "sms" else "E-mail"
-    return {
+    is_prod = os.environ.get("WEERWI_ENV", "").strip().lower() == "production"
+    res = {
         "status": "sent",
         "channel": req.channel,
+        "delivery_mode": delivery_mode,
         "contact": req.contact.strip(),
-        "code_preview": code,
         "message": f"Code de vérification envoyé par {channel_label} à {req.contact.strip()}.",
     }
+    if not is_prod or delivery_mode == "preview":
+        res["code_preview"] = code
+    return res
 
 
 @app.post("/auth/verify-code")
 async def auth_verify_code(req: VerifyOtpRequest):
-    """Vérifie le code OTP à 6 chiffres en SQLite et active le compte utilisateur."""
+    """Vérifie le code OTP à 6 chiffres en SQLite, active le compte et émet un JWT HS256 signé."""
     key = req.contact.strip().lower()
     entered = req.code.strip()
     if not entered or len(entered) < 4:
@@ -1234,12 +1295,13 @@ async def auth_verify_code(req: VerifyOtpRequest):
         channel=(otp_info or {}).get("channel", "sms"),
         verified=True,
     )
-    return {"verified": True, "contact": req.contact.strip(), "user": user}
+    token = security.create_access_token(key, extra={"channel": (otp_info or {}).get("channel", "sms")})
+    return {"verified": True, "contact": req.contact.strip(), "user": user, "access_token": token, "token_type": "bearer"}
 
 
 @app.post("/auth/login")
 async def auth_login(req: LoginRequest):
-    """Enregistre ou authentifie un compte utilisateur de façon persistante en SQLite."""
+    """Enregistre ou authentifie un compte utilisateur de façon persistante en SQLite et émet un JWT HS256 signé."""
     key = req.contact.strip().lower()
     if not key:
         raise HTTPException(400, "Contact manquant.")
@@ -1252,15 +1314,21 @@ async def auth_login(req: LoginRequest):
         country_code=req.country_code,
         verified=True,
     )
-    return {"authenticated": True, "user": user}
+    token = security.create_access_token(key, extra={"channel": req.channel})
+    return {"authenticated": True, "user": user, "access_token": token, "token_type": "bearer"}
 
 
 @app.delete("/auth/account")
-async def auth_delete_account(req: DeleteAccountRequest):
-    """Suppression définitive du compte et de ses abonnements (conformité App Store & Play Store)."""
+async def auth_delete_account(req: DeleteAccountRequest, request: Request):
+    """Suppression définitive du compte et de ses abonnements (conformité App Store & Play Store + contrôle JWT)."""
     key = req.contact.strip().lower()
     if not key:
         raise HTTPException(400, "Contact manquant.")
+    auth_hdr = request.headers.get("authorization", "").strip()
+    if auth_hdr.lower().startswith("bearer "):
+        payload = security.verify_access_token(auth_hdr[7:].strip())
+        if payload is None or payload.get("sub") != key:
+            raise HTTPException(401, "Jeton d'authentification invalide ou expiré.")
     return db.delete_account(key)
 
 
@@ -1365,7 +1433,16 @@ async def moon(req: MoonRequest):
     off = _offset(req.utc_offset, req.longitude)
     resolved_lang = astro.resolve_lang(req.lang, req.country_code)
     notif_lang = notif_i18n.country_notification_lang(req.country_code or "SN", req.lang)
-    rep = await asyncio.to_thread(astro.evening_report, req.latitude, req.longitude, d, off, resolved_lang)
+    rep = await asyncio.to_thread(
+        astro.evening_report,
+        req.latitude,
+        req.longitude,
+        d,
+        off,
+        resolved_lang,
+        req.prayer_method or "auto",
+        req.country_code,
+    )
     async with httpx.AsyncClient() as client:
         w, wx_cur = await asyncio.gather(
             _clouds(client, req.latitude, req.longitude, [rep["sunset_utc"]]),

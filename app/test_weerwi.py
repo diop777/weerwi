@@ -166,3 +166,47 @@ def test_prayer_times_qibla_world_map_and_city_localization():
     # Nettoyage des noms de villes hors français (La Mecque -> Makkah)
     sa = client.get("/gps-locate?country_code=SA&lang=en").json()
     assert sa["name"] == "Makkah"
+
+
+def test_jwt_security_headers_and_prayer_methods():
+    # En-têtes HTTP de sécurité présents sur /health
+    r_h = client.get("/health")
+    assert r_h.headers.get("x-content-type-options") == "nosniff"
+    assert r_h.headers.get("x-frame-options") == "SAMEORIGIN"
+
+    # Méthodes de calcul officielles (MWL vs ISNA vs Umm al-Qura)
+    r_mwl = client.post("/moon", json={
+        "latitude": 40.7128, "longitude": -74.0060, "date": "2027-02-07",
+        "utc_offset": -5, "lang": "en", "country_code": "US", "prayer_method": "auto",
+    }).json()
+    assert r_mwl["prayers"]["method_code"] == "isna"
+
+    r_uaq = client.post("/moon", json={
+        "latitude": 21.4225, "longitude": 39.8262, "date": "2027-02-07",
+        "utc_offset": 3, "lang": "en", "country_code": "SA", "prayer_method": "umm_al_qura",
+    }).json()
+    assert r_uaq["prayers"]["method_code"] == "umm_al_qura"
+
+    # Émission JWT HS256 au login & rejet d'un jeton falsifié sur DELETE /auth/account
+    r_log = client.post("/auth/login", json={
+        "contact": "jwt.test@weerwi.app", "password": "StrongPassword!2027",
+        "first_name": "Jwt", "country_code": "SN",
+    })
+    assert r_log.status_code == 200
+    tok = r_log.json()["access_token"]
+    assert tok.count(".") == 2
+
+    r_forged = client.request(
+        "DELETE", "/auth/account",
+        headers={"Authorization": "Bearer forged.invalid.token"},
+        json={"contact": "jwt.test@weerwi.app"},
+    )
+    assert r_forged.status_code == 401
+
+    r_valid = client.request(
+        "DELETE", "/auth/account",
+        headers={"Authorization": f"Bearer {tok}"},
+        json={"contact": "jwt.test@weerwi.app"},
+    )
+    assert r_valid.status_code == 200
+    assert r_valid.json()["deleted"] is True

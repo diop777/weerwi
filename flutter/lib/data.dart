@@ -280,6 +280,13 @@ String frDate(DateTime d, {bool weekday = false, String lang = 'fr'}) {
 double? toD(dynamic v) => (v as num?)?.toDouble();
 
 class Api {
+  static String? accessToken;
+
+  static Map<String, String> _jsonHeaders() => {
+        'Content-Type': 'application/json',
+        if (accessToken != null && accessToken!.isNotEmpty) 'Authorization': 'Bearer $accessToken',
+      };
+
   static Uri buildUri(String path, [Map<String, String>? q]) {
     final base = kIsWeb ? Uri.base : Uri.parse(kProdApiBaseUrl);
     return base.replace(path: path, queryParameters: q);
@@ -333,10 +340,19 @@ class Api {
           body: jsonEncode({'contact': contact, 'code': code}),
         )
         .timeout(const Duration(seconds: 20));
-    return _decode(r);
+    final data = await _decode(r);
+    if (data['access_token'] is String && (data['access_token'] as String).isNotEmpty) {
+      accessToken = data['access_token'] as String;
+    }
+    return data;
   }
 
-  static Future<Map<String, dynamic>> evening(City c, DateTime d, {String lang = 'fr'}) async {
+  static Future<Map<String, dynamic>> evening(
+    City c,
+    DateTime d, {
+    String lang = 'fr',
+    String prayerMethod = 'auto',
+  }) async {
     final r = await http
         .post(buildUri('/moon'),
             headers: {'Content-Type': 'application/json'},
@@ -347,6 +363,7 @@ class Api {
               'utc_offset': c.tz,
               'lang': lang,
               'country_code': c.countryCode,
+              'prayer_method': prayerMethod,
             }))
         .timeout(const Duration(seconds: 40));
     return _decode(r);
@@ -629,17 +646,22 @@ class Api {
           }),
         )
         .timeout(const Duration(seconds: 20));
-    return _decode(r);
+    final data = await _decode(r);
+    if (data['access_token'] is String && (data['access_token'] as String).isNotEmpty) {
+      accessToken = data['access_token'] as String;
+    }
+    return data;
   }
 
   static Future<Map<String, dynamic>> deleteAccount(String contact) async {
     final r = await http
         .delete(
           buildUri('/auth/account'),
-          headers: {'Content-Type': 'application/json'},
+          headers: _jsonHeaders(),
           body: jsonEncode({'contact': contact}),
         )
         .timeout(const Duration(seconds: 20));
+    accessToken = null;
     return _decode(r);
   }
 

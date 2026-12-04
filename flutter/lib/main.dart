@@ -16,6 +16,7 @@ import 'package:share_plus/share_plus.dart';
 import 'cosmic.dart';
 import 'data.dart';
 import 'i18n.dart';
+import 'prayer_notif.dart';
 import 'qibla_sensor.dart';
 
 void main() async {
@@ -63,6 +64,7 @@ enum _PhoneModal {
   deleteAccountConfirm,
   qiblaFinder,
   qiblaMapFullScreen,
+  prayerSettings,
 }
 
 class HomeScreen extends StatefulWidget {
@@ -241,6 +243,16 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   bool _qiblaSatellite = false;
   Map<String, dynamic>? _qiblaLandmarksData;
   bool _loadingQiblaLandmarks = false;
+  String? _selectedQiblaPoiName;
+  String _prayerMethod = 'auto';
+  int _prayerLeadMin = 0;
+  Map<String, bool> _prayerAlarms = {
+    'fajr': true,
+    'dhuhr': false,
+    'asr': false,
+    'maghrib': true,
+    'isha': false,
+  };
   DateTime _nowUtc = DateTime.now().toUtc();
   Timer? _clockTimer;
 
@@ -259,6 +271,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     });
     _loadWorldCountries();
     _initNativeSensorsAndPush();
+    _loadPrayerSettings();
     _restoreSavedSession();
   }
 
@@ -316,6 +329,37 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         }
       });
     } catch (_) {}
+  }
+
+  Future<void> _loadPrayerSettings() async {
+    final s = await PrayerReminderService.loadSettings();
+    if (!mounted) return;
+    setState(() {
+      _prayerMethod = (s['method'] as String?) ?? 'auto';
+      _prayerLeadMin = (s['lead_minutes'] as int?) ?? 0;
+      _prayerAlarms = Map<String, bool>.from((s['enabled'] as Map?) ?? _prayerAlarms);
+    });
+  }
+
+  Future<void> _saveAndSyncPrayerSettings({bool reloadEvening = false}) async {
+    await PrayerReminderService.saveSettings(
+      method: _prayerMethod,
+      leadMinutes: _prayerLeadMin,
+      enabled: _prayerAlarms,
+    );
+    final p = (_eveningData?['prayers'] as Map<String, dynamic>?) ?? {};
+    if (p.isNotEmpty) {
+      await PrayerReminderService.syncNativeAlarms(
+        prayers: p,
+        enabled: _prayerAlarms,
+        leadMinutes: _prayerLeadMin,
+        cityName: _city.name,
+        lang: _lang,
+      );
+    }
+    if (reloadEvening) {
+      await _loadEvening();
+    }
   }
 
   Future<void> _restoreSavedSession() async {
@@ -1002,7 +1046,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     });
     final cacheKey = 'evening_${_city.countryCode}_${_city.name}_${isoDate(_date)}';
     try {
-      final res = await Api.evening(_city, _date, lang: _lang);
+      final res = await Api.evening(_city, _date, lang: _lang, prayerMethod: _prayerMethod);
       await LocalCache.putJson(cacheKey, res);
       if (mounted) {
         setState(() {
@@ -2173,6 +2217,9 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         break;
       case _PhoneModal.qiblaFinder:
         content = _buildQiblaFinderModalCard();
+        break;
+      case _PhoneModal.prayerSettings:
+        content = _buildPrayerSettingsModalCard();
         break;
       case _PhoneModal.qiblaMapFullScreen:
         return Positioned.fill(
@@ -3961,17 +4008,17 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   String _qiblaRelativeHint(double relDelta, {required bool isSun}) {
     final d = ((relDelta + 540) % 360) - 180;
     if (isSun) {
-      if (d.abs() <= 22) return _tr('Face au Soleil (☀️) : la Kaaba est droit devant vous !', 'Face the Sun (☀️): the Kaaba is straight ahead!');
+      if (d.abs() <= 22) return _tr('Face au Soleil (☀️) : la Kaaba est droit devant vous\u00A0!', 'Face the Sun (☀️): the Kaaba is straight ahead!');
       if (d > 22 && d <= 68) return _tr('Face au Soleil (☀️) : la Kaaba est légèrement sur votre droite', 'Face the Sun (☀️): the Kaaba is slightly to your right');
       if (d > 68 && d <= 112) return _tr('Face au Soleil (☀️) : la Kaaba est sur votre droite', 'Face the Sun (☀️): the Kaaba is to your right');
       if (d > 112 && d <= 158) return _tr('Face au Soleil (☀️) : la Kaaba est derrière vous à droite', 'Face the Sun (☀️): the Kaaba is behind you to the right');
-      if (d.abs() > 158) return _tr('Dos au Soleil (☀️) : la Kaaba est droit devant vous !', 'Turn your back to the Sun (☀️): the Kaaba is straight ahead!');
+      if (d.abs() > 158) return _tr('Dos au Soleil (☀️) : la Kaaba est droit devant vous\u00A0!', 'Turn your back to the Sun (☀️): the Kaaba is straight ahead!');
       if (d < -112) return _tr('Face au Soleil (☀️) : la Kaaba est derrière vous à gauche', 'Face the Sun (☀️): the Kaaba is behind you to the left');
       if (d < -68) return _tr('Face au Soleil (☀️) : la Kaaba est sur votre gauche', 'Face the Sun (☀️): the Kaaba is to your left');
       return _tr('Face au Soleil (☀️) : la Kaaba est légèrement sur votre gauche', 'Face the Sun (☀️): the Kaaba is slightly to your left');
     } else {
-      if (d.abs() <= 25) return _tr('Face à la Lune (🌙) : la Kaaba est droit devant vous !', 'Face the Moon (🌙): the Kaaba is straight ahead!');
-      if (d.abs() > 155) return _tr('Dos à la Lune (🌙) : la Kaaba est droit devant vous !', 'Turn your back to the Moon (🌙): the Kaaba is straight ahead!');
+      if (d.abs() <= 25) return _tr('Face à la Lune (🌙) : la Kaaba est droit devant vous\u00A0!', 'Face the Moon (🌙): the Kaaba is straight ahead!');
+      if (d.abs() > 155) return _tr('Dos à la Lune (🌙) : la Kaaba est droit devant vous\u00A0!', 'Turn your back to the Moon (🌙): the Kaaba is straight ahead!');
       if (d > 0) return _tr('Face à la Lune (🌙) : la Kaaba est sur votre droite', 'Face the Moon (🌙): the Kaaba is to your right');
       return _tr('Face à la Lune (🌙) : la Kaaba est sur votre gauche', 'Face the Moon (🌙): the Kaaba is to your left');
     }
@@ -4078,11 +4125,21 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         final leftOffset = (viewW / 2.0) - (halfCols * 256.0 + subX);
         final topOffset = (viewH / 2.0) - (halfRows * 256.0 + subY);
 
-        // Projection Web Mercator exacte des lieux du quartier (pharmacies, mosquées, boulangeries, restos) façon Google Maps
+        // Projection Web Mercator exacte des lieux du quartier (zéro chevauchement + bascule gauche/droite près du bord !)
         final List<Widget> poiPins = [];
         if (fullScreen && landmarks.isNotEmpty) {
-          final List<Offset> placed = [Offset(viewW / 2.0, viewH / 2.0)];
-          for (final lm in landmarks) {
+          // Place toujours le repère sélectionné / optimal en premier pour garantir sa visibilité parfaite
+          final ordered = List<Map<String, dynamic>>.from(landmarks)
+            ..sort((a, b) {
+              final aBest = bestLandmarkName != null && a['name'] == bestLandmarkName;
+              final bBest = bestLandmarkName != null && b['name'] == bestLandmarkName;
+              if (aBest != bBest) return aBest ? -1 : 1;
+              return ((a['distance_m'] as num?) ?? 999).compareTo((b['distance_m'] as num?) ?? 999);
+            });
+          final List<Rect> placedRects = [
+            Rect.fromCenter(center: Offset(viewW / 2.0, viewH / 2.0), width: 58, height: 58),
+          ];
+          for (final lm in ordered) {
             final pLat = toD(lm['lat']);
             final pLon = toD(lm['lon']);
             if (pLat == null || pLon == null) continue;
@@ -4091,66 +4148,77 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             final pFy = (1.0 - math.log(math.tan(pLatRad) + 1.0 / math.cos(pLatRad)) / math.pi) / 2.0 * n;
             final px = (viewW / 2.0) + (pFx - fx) * 256.0;
             final py = (viewH / 2.0) + (pFy - fy) * 256.0;
-            // Garde les marqueurs dans la zone lisible (hors barres haut/bas)
-            if (px < 28 || px > viewW - 58 || py < 88 || py > viewH - 135) continue;
-            final pt = Offset(px, py);
+            if (px < 24 || px > viewW - 24 || py < 88 || py > viewH - 142) continue;
+
             final isBest = bestLandmarkName != null && lm['name'] == bestLandmarkName;
-            final tooClose = placed.any((o) => (o.dx - pt.dx).abs() < 68 && (o.dy - pt.dy).abs() < 28);
-            if (tooClose && !isBest) continue;
-            placed.add(pt);
+            final labelOnLeft = px > viewW - 146;
+            const double pillW = 112.0;
+            const double badgeD = 24.0;
+            final double widgetW = badgeD + 4 + pillW;
+            final double leftPos = (labelOnLeft ? (px - widgetW + badgeD / 2) : (px - badgeD / 2))
+                .clamp(8.0, math.max(8.0, viewW - widgetW - 8.0));
+            final double topPos = (py - badgeD / 2).clamp(80.0, math.max(80.0, viewH - 146.0));
+            final candidateRect = Rect.fromLTWH(leftPos - 4, topPos - 3, widgetW + 8, badgeD + 6);
+
+            final overlaps = placedRects.any((r) => r.overlaps(candidateRect));
+            if (overlaps && !isBest) continue;
+            placedRects.add(candidateRect);
 
             final pinCol = isBest ? kGreen : _poiHexColor(lm['color'] as String?);
             final icon = (lm['icon'] as String?) ?? '📍';
             final name = (lm['name'] as String?) ?? '';
+            final pinBadge = Container(
+              width: isBest ? 25 : 22,
+              height: isBest ? 25 : 22,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: pinCol,
+                shape: BoxShape.circle,
+                border: Border.all(color: Colors.white, width: isBest ? 2.2 : 1.6),
+                boxShadow: [
+                  BoxShadow(
+                    color: isBest ? kGreen.withOpacity(0.8) : Colors.black.withOpacity(0.45),
+                    blurRadius: isBest ? 10 : 5,
+                  ),
+                ],
+              ),
+              child: Text(icon, style: TextStyle(fontSize: isBest ? 11.5 : 10)),
+            );
+            final pinLabel = Container(
+              constraints: const BoxConstraints(maxWidth: pillW),
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2.5),
+              decoration: BoxDecoration(
+                color: isBest ? const Color(0xF20B4D32) : const Color(0xEEFFFFFF),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: isBest ? kGreen : pinCol.withOpacity(0.85),
+                  width: isBest ? 1.5 : 1.0,
+                ),
+                boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.28), blurRadius: 4)],
+              ),
+              child: Text(
+                name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: isBest ? Colors.white : const Color(0xFF111827),
+                  fontSize: isBest ? 9.8 : 9.0,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+            );
             poiPins.add(
               Positioned(
-                left: (px - 14).clamp(6.0, viewW - 140),
-                top: (py - 14).clamp(78.0, viewH - 140),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: isBest ? 26 : 22,
-                      height: isBest ? 26 : 22,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: pinCol,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: Colors.white, width: isBest ? 2.2 : 1.6),
-                        boxShadow: [
-                          BoxShadow(
-                            color: isBest ? kGreen.withOpacity(0.75) : Colors.black.withOpacity(0.45),
-                            blurRadius: isBest ? 10 : 5,
-                          ),
-                        ],
-                      ),
-                      child: Text(icon, style: TextStyle(fontSize: isBest ? 12 : 10.5)),
-                    ),
-                    const SizedBox(width: 4),
-                    Container(
-                      constraints: const BoxConstraints(maxWidth: 118),
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2.5),
-                      decoration: BoxDecoration(
-                        color: isBest ? const Color(0xF00B4D32) : const Color(0xECFFFFFF),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(
-                          color: isBest ? kGreen : pinCol.withOpacity(0.8),
-                          width: isBest ? 1.5 : 1.0,
-                        ),
-                        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.28), blurRadius: 4)],
-                      ),
-                      child: Text(
-                        name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: isBest ? Colors.white : const Color(0xFF111827),
-                          fontSize: isBest ? 10 : 9.2,
-                          fontWeight: FontWeight.w900,
-                        ),
-                      ),
-                    ),
-                  ],
+                left: leftPos,
+                top: topPos,
+                child: GestureDetector(
+                  onTap: () => setState(() => _selectedQiblaPoiName = name),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: labelOnLeft
+                        ? [pinLabel, const SizedBox(width: 4), pinBadge]
+                        : [pinBadge, const SizedBox(width: 4), pinLabel],
+                  ),
                 ),
               ),
             );
@@ -4288,14 +4356,44 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         : (toD((_eveningData?['qibla'] as Map<String, dynamic>?)?['bearing_deg']) ?? _computeQiblaDeg(mapLat, mapLon));
     final hasExactGps = _qiblaLiveLat != null;
     final lmList = ((_qiblaLandmarksData?['landmarks'] as List?) ?? []).cast<Map<String, dynamic>>();
-    final bestLm = _qiblaLandmarksData?['qibla_landmark'] as Map<String, dynamic>?;
-    final bestLmName = bestLm?['name'] as String?;
+    final defaultBestLm = _qiblaLandmarksData?['qibla_landmark'] as Map<String, dynamic>?;
+    final activeLm = _selectedQiblaPoiName != null
+        ? lmList.cast<Map<String, dynamic>?>().firstWhere(
+              (x) => x?['name'] == _selectedQiblaPoiName,
+              orElse: () => defaultBestLm,
+            )
+        : defaultBestLm;
+    final bestLmName = activeLm?['name'] as String?;
     final streetLabel = (_qiblaLandmarksData?['street'] as String?) ?? '';
-    final guidanceLabel = (_qiblaLandmarksData?['qibla_guidance'] as String?) ??
-        _tr(
-          'Votre rue exacte au centre — suivez le trait vert directement vers la Kaaba (La Mecque).',
-          'Your exact street at center — follow the green line straight to the Kaaba (Makkah).',
+    String guidanceLabel;
+    if (activeLm != null && _selectedQiblaPoiName != null && activeLm['name'] == _selectedQiblaPoiName) {
+      final d = toD(activeLm['qibla_delta_deg']) ?? 0.0;
+      final ic = activeLm['icon'] ?? '📍';
+      final nm = activeLm['name'] ?? '';
+      final dm = activeLm['distance_m'] ?? 0;
+      if (d.abs() <= 20) {
+        guidanceLabel = _tr(
+          'Depuis votre position, votre Qibla est en direction de $ic $nm (à $dm m)',
+          'From your position, your Qibla is directly toward $ic $nm ($dm m away)',
         );
+      } else if (d > 0) {
+        guidanceLabel = _tr(
+          'Regardez vers $ic $nm ($dm m) : votre Qibla est à sa gauche',
+          'Look toward $ic $nm ($dm m): your Qibla is to its left',
+        );
+      } else {
+        guidanceLabel = _tr(
+          'Regardez vers $ic $nm ($dm m) : votre Qibla est à sa droite',
+          'Look toward $ic $nm ($dm m): your Qibla is to its right',
+        );
+      }
+    } else {
+      guidanceLabel = (_qiblaLandmarksData?['qibla_guidance'] as String?) ??
+          _tr(
+            'Votre rue exacte au centre — suivez le trait vert directement vers la Kaaba (La Mecque).',
+            'Your exact street at center — follow the green line straight to the Kaaba (Makkah).',
+          );
+    }
 
     return Material(
       color: const Color(0xFF0A0E26),
@@ -4472,30 +4570,35 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                         separatorBuilder: (_, __) => const SizedBox(width: 6),
                         itemBuilder: (_, idx) {
                           final item = lmList[idx];
-                          final isBest = bestLmName != null && item['name'] == bestLmName;
-                          return Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: isBest ? const Color(0xF20D5838) : const Color(0xE80C122D),
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(
-                                color: isBest ? kGreen : Colors.white24,
-                                width: isBest ? 1.4 : 1.0,
-                              ),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text('${item['icon'] ?? '📍'} ', style: const TextStyle(fontSize: 11)),
-                                Text(
-                                  '${item['name']} · ${item['distance_m']} m',
-                                  style: TextStyle(
-                                    color: isBest ? Colors.white : Colors.white.withOpacity(0.9),
-                                    fontSize: 10,
-                                    fontWeight: isBest ? FontWeight.w900 : FontWeight.w700,
-                                  ),
+                          final itemName = (item['name'] as String?) ?? '';
+                          final isBest = bestLmName != null && itemName == bestLmName;
+                          return InkWell(
+                            borderRadius: BorderRadius.circular(14),
+                            onTap: () => setState(() => _selectedQiblaPoiName = itemName),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: isBest ? const Color(0xF20D5838) : const Color(0xE80C122D),
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                  color: isBest ? kGreen : Colors.white24,
+                                  width: isBest ? 1.5 : 1.0,
                                 ),
-                              ],
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text('${item['icon'] ?? '📍'} ', style: const TextStyle(fontSize: 11)),
+                                  Text(
+                                    '$itemName · ${item['distance_m']} m',
+                                    style: TextStyle(
+                                      color: isBest ? Colors.white : Colors.white.withOpacity(0.9),
+                                      fontSize: 10,
+                                      fontWeight: isBest ? FontWeight.w900 : FontWeight.w700,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           );
                         },
@@ -4908,6 +5011,166 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               style: const TextStyle(color: Colors.white70, fontSize: 10.5, height: 1.3),
             ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildPrayerSettingsModalCard() {
+    final methods = [
+      ('auto', _tr('Auto (Pays)', 'Auto (Country)')),
+      ('mwl', 'MWL (18°/17°)'),
+      ('umm_al_qura', 'Umm al-Qura'),
+      ('isna', 'ISNA (15°)'),
+      ('egypt', _tr('Égypte', 'Egypt')),
+      ('karachi', 'Karachi'),
+      ('uoif', 'UOIF (12°)'),
+    ];
+    final p = (_eveningData?['prayers'] as Map<String, dynamic>?) ?? {};
+    final prayerRows = [
+      ('fajr', 'Fajr', (p['fajr'] as String?) ?? '—', Icons.bedtime_rounded),
+      ('dhuhr', 'Dhuhr', (p['dhuhr'] as String?) ?? '—', Icons.wb_sunny_rounded),
+      ('asr', 'Asr', (p['asr'] as String?) ?? '—', Icons.sunny_snowing),
+      ('maghrib', 'Maghrib', (p['maghrib'] as String?) ?? '—', Icons.nights_stay_rounded),
+      ('isha', 'Isha', (p['isha'] as String?) ?? '—', Icons.dark_mode_rounded),
+    ];
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: const Color(0xFF101432),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: kGreen.withOpacity(0.6), width: 1.4),
+        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.7), blurRadius: 28)],
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.notifications_active_rounded, color: kGreen, size: 20),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    _tr('Rappels Prières & Méthode', 'Prayer Alarms & Method'),
+                    style: const TextStyle(color: Colors.white, fontSize: 14.5, fontWeight: FontWeight.w900),
+                  ),
+                ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => setState(() => _modal = _PhoneModal.none),
+                  icon: const Icon(Icons.cancel_rounded, color: Colors.white70, size: 20),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              _tr('Méthode de calcul officielle', 'Calculation Method'),
+              style: const TextStyle(color: kGold, fontSize: 11.5, fontWeight: FontWeight.w900),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: methods.map((m) {
+                final active = _prayerMethod == m.$1;
+                return InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: () {
+                    setState(() => _prayerMethod = m.$1);
+                    _saveAndSyncPrayerSettings(reloadEvening: true);
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: active ? kGold.withOpacity(0.22) : Colors.white.withOpacity(0.05),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: active ? kGold : Colors.white12, width: active ? 1.4 : 1.0),
+                    ),
+                    child: Text(
+                      m.$2,
+                      style: TextStyle(
+                        color: active ? kGold : Colors.white70,
+                        fontSize: 10.5,
+                        fontWeight: active ? FontWeight.w900 : FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    _tr('Rappels quotidiens', 'Daily Prayer Reminders'),
+                    style: const TextStyle(color: kCyan, fontSize: 11.5, fontWeight: FontWeight.w900),
+                  ),
+                ),
+                _miniChip(
+                  _tr('À l’heure', 'At exact time'),
+                  _prayerLeadMin == 0,
+                  kGreen,
+                  () {
+                    setState(() => _prayerLeadMin = 0);
+                    _saveAndSyncPrayerSettings();
+                  },
+                ),
+                const SizedBox(width: 5),
+                _miniChip(
+                  _tr('10 min avant', '10 min before'),
+                  _prayerLeadMin == 10,
+                  kGold,
+                  () {
+                    setState(() => _prayerLeadMin = 10);
+                    _saveAndSyncPrayerSettings();
+                  },
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            ...prayerRows.map((row) {
+              final on = _prayerAlarms[row.$1] == true;
+              return Container(
+                margin: const EdgeInsets.only(bottom: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: on ? kGreen.withOpacity(0.11) : Colors.white.withOpacity(0.04),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: on ? kGreen.withOpacity(0.5) : Colors.white10),
+                ),
+                child: Row(
+                  children: [
+                    Icon(row.$4, size: 16, color: on ? kGreen : Colors.white54),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        row.$2,
+                        style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                    Text(
+                      row.$3,
+                      style: TextStyle(color: on ? kGold : Colors.white60, fontSize: 12.5, fontWeight: FontWeight.w900),
+                    ),
+                    const SizedBox(width: 6),
+                    Switch(
+                      value: on,
+                      activeColor: kGreen,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      onChanged: (v) {
+                        setState(() => _prayerAlarms[row.$1] = v);
+                        _saveAndSyncPrayerSettings();
+                      },
+                    ),
+                  ],
+                ),
+              );
+            }),
+          ],
+        ),
       ),
     );
   }
@@ -5878,7 +6141,31 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                   color: kGreen,
                 ),
               ),
-              if (qDeg != null)
+              InkWell(
+                borderRadius: BorderRadius.circular(18),
+                onTap: () => setState(() => _modal = _PhoneModal.prayerSettings),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: kGreen.withOpacity(0.15),
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: kGreen.withOpacity(0.55)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.notifications_active_rounded, size: 13, color: kGreen),
+                      const SizedBox(width: 3),
+                      Text(
+                        _tr('Rappels', 'Alarms'),
+                        style: const TextStyle(color: kGreen, fontSize: 10.5, fontWeight: FontWeight.w900),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (qDeg != null) ...[
+                const SizedBox(width: 6),
                 InkWell(
                   borderRadius: BorderRadius.circular(20),
                   onTap: () {
@@ -5909,8 +6196,16 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                     ),
                   ),
                 ),
+              ],
             ],
           ),
+          if ((p['method_label'] as String?)?.isNotEmpty == true) ...[
+            const SizedBox(height: 4),
+            Text(
+              '${_tr('Méthode', 'Method')} : ${p['method_label']}',
+              style: const TextStyle(color: Colors.white54, fontSize: 10, fontWeight: FontWeight.w600),
+            ),
+          ],
           const SizedBox(height: 10),
           GridView.count(
             crossAxisCount: 3,
@@ -7435,7 +7730,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             return Padding(
               padding: const EdgeInsets.only(top: 8),
               child: Pill(
-                _tr('⏳ Dans $days j • $hrs h $mins min', '⏳ In ${days}d • ${hrs}h ${mins}m'),
+                _tr('Dans $days j • $hrs h $mins min', 'In ${days}d • ${hrs}h ${mins}m'),
                 kGold,
                 icon: Icons.hourglass_bottom_rounded,
               ),
