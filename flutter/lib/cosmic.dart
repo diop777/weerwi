@@ -660,18 +660,31 @@ class HorizonPainter extends CustomPainter {
 }
 
 
-// ═══════════════════════════ BOUSSOLE ASTRONOMIQUE DE VISÉE ═══════════════════════════
+// ═══════════════════════════ BOUSSOLE ASTRONOMIQUE DE VISÉE (MAGNÉTIQUE EN DIRECT) ═══════════════════════════
 class CompassPainter extends CustomPainter {
   final double moonAz; // 0..360 (0=N, 90=E, 180=S, 270=O/W)
   final double sunAz;
   final double moonAlt;
   final String westLabel;
-  CompassPainter({required this.moonAz, required this.sunAz, required this.moonAlt, this.westLabel = 'O'});
+  final double? deviceHeadingDeg; // Cap magnétique temps réel du téléphone (null sur desktop/web sans capteur)
+  CompassPainter({
+    required this.moonAz,
+    required this.sunAz,
+    required this.moonAlt,
+    this.westLabel = 'O',
+    this.deviceHeadingDeg,
+  });
 
   @override
   void paint(Canvas canvas, Size size) {
     final c = size.center(Offset.zero);
     final r = size.shortestSide / 2 - 12;
+    final heading = deviceHeadingDeg ?? 0.0;
+    final hasLiveHeading = deviceHeadingDeg != null;
+
+    // Vérifie si le téléphone pointe dans un cône de ±10° autour de l'azimut de la Lune
+    final delta = ((moonAz - heading + 540) % 360) - 180;
+    final aligned = hasLiveHeading && delta.abs() <= 10.0 && moonAlt > 0;
 
     // Cercle de fond
     canvas.drawCircle(
@@ -687,8 +700,8 @@ class CompassPainter extends CustomPainter {
       r,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.6
-        ..color = kGold.withOpacity(0.45),
+        ..strokeWidth = aligned ? 2.4 : 1.6
+        ..color = (aligned ? kGreen : kGold).withOpacity(aligned ? 0.9 : 0.45),
     );
     canvas.drawCircle(
       c,
@@ -698,6 +711,24 @@ class CompassPainter extends CustomPainter {
         ..strokeWidth = 0.8
         ..color = Colors.white.withOpacity(0.12),
     );
+
+    // Repère fixe de visée en haut du téléphone (lorsque la boussole magnétique est active)
+    if (hasLiveHeading) {
+      final aimPath = Path()
+        ..moveTo(c.dx, c.dy - r - 5)
+        ..lineTo(c.dx - 5, c.dy - r + 4)
+        ..lineTo(c.dx + 5, c.dy - r + 4)
+        ..close();
+      canvas.drawPath(aimPath, Paint()..color = aligned ? kGreen : kCyan);
+    }
+
+    // Rotation du cadran selon le cap magnétique du téléphone
+    canvas.save();
+    if (hasLiveHeading) {
+      canvas.translate(c.dx, c.dy);
+      canvas.rotate(-heading * math.pi / 180.0);
+      canvas.translate(-c.dx, -c.dy);
+    }
 
     // Graduations tous les 15 degrés
     for (int deg = 0; deg < 360; deg += 15) {
@@ -756,7 +787,7 @@ class CompassPainter extends CustomPainter {
     final moonRad = (moonAz - 90) * math.pi / 180.0;
     final moonDir = Offset(math.cos(moonRad), math.sin(moonRad));
     final moonTip = c + moonDir * (r * 0.82);
-    final arrowCol = moonAlt > 0 ? kGold : kRed;
+    final arrowCol = aligned ? kGreen : (moonAlt > 0 ? kGold : kRed);
 
     canvas.drawLine(
       c,
@@ -775,9 +806,13 @@ class CompassPainter extends CustomPainter {
     );
     canvas.drawCircle(moonTip, 4, Paint()..color = Colors.white);
     canvas.drawCircle(c, 4, Paint()..color = kGold);
+    canvas.restore();
   }
 
   @override
   bool shouldRepaint(covariant CompassPainter old) =>
-      old.moonAz != moonAz || old.sunAz != sunAz || old.moonAlt != moonAlt;
+      old.moonAz != moonAz ||
+      old.sunAz != sunAz ||
+      old.moonAlt != moonAlt ||
+      old.deviceHeadingDeg != deviceHeadingDeg;
 }

@@ -1,0 +1,141 @@
+"""Suite de tests automatisés WeerWi (NASA JPL DE421, 195 pays, 13 langues, SQLite, Push, Météo, Signalements)."""
+import os
+import tempfile
+
+# Utilise une base SQLite temporaire isolée pour les tests
+os.environ["WEERWI_DB_PATH"] = os.path.join(tempfile.gettempdir(), "weerwi_pytest.db")
+
+from fastapi.testclient import TestClient  # noqa: E402
+import db  # noqa: E402
+import main  # noqa: E402
+
+db.init_db()
+client = TestClient(main.app)
+
+
+def test_health_and_legal_pages():
+    r = client.get("/health")
+    assert r.status_code == 200
+    assert r.json()["status"] == "ok"
+
+    for path in ("/privacy?lang=fr", "/privacy?lang=en", "/terms?lang=fr", "/terms?lang=en"):
+        res = client.get(path)
+        assert res.status_code == 200
+        assert "WeerWi" in res.text
+
+
+def test_195_countries_and_us_timezones():
+    r = client.get("/countries")
+    assert r.status_code == 200
+    countries = r.json()
+    assert len(countries) >= 190
+    continents = {c["continent"] for c in countries}
+    assert {"AF", "EU", "AS", "AM", "OC"}.issubset(continents)
+
+    us = client.get("/gps-locate?country_code=US&lang=en").json()
+    assert us["country_code"] == "US"
+    assert us["region_count"] == 12
+    reg_tz = {c["name"]: c["tz"] for c in us["country_cities"]}
+    assert reg_tz["New York"] == -5.0
+    assert reg_tz["Texas"] == -6.0
+    assert reg_tz["California"] == -8.0
+    assert reg_tz["Hawaii"] == -10.0
+
+
+def test_evening_report_multilang_diagnostics():
+    for lang, marker in [("ar", "ال"), ("es", "el"), ("pt", "o")]:
+        r = client.post("/moon", json={
+            "latitude": 14.6937,
+            "longitude": -17.4441,
+            "date": "2027-02-07",
+            "utc_offset": 0,
+            "lang": lang,
+            "country_code": "SN",
+        })
+        assert r.status_code == 200
+        data = r.json()
+        assert data["sunset"]
+        assert data["observation_tip"]
+        assert data["turbulence_level"]
+
+
+def test_persistent_auth_otp_and_account_deletion():
+    contact = "test.user@weerwi.app"
+    r1 = client.post("/auth/send-code", json={
+        "first_name": "Amadou",
+        "last_name": "Diop",
+        "contact": contact,
+        "channel": "email",
+    })
+    assert r1.status_code == 200
+    code = r1.json()["code_preview"]
+
+    r2 = client.post("/auth/verify-code", json={"contact": contact, "code": code})
+    assert r2.status_code == 200
+    assert r2.json()["verified"] is True
+
+    r3 = client.post("/notifications/register-token", json={
+        "subscriber_id": contact,
+        "fcm_token": "demo_fcm_token_123",
+        "platform": "android",
+        "country_code": "SN",
+        "lang": "fr",
+        "lat": 14.6937,
+        "lon": -17.4441,
+        "city": "Dakar",
+    })
+    assert r3.status_code == 200
+    assert r3.json()["registered"] is True
+
+    r_del = client.request("DELETE", "/auth/account", json={"contact": contact})
+    assert r_del.status_code == 200
+    assert r_del.json()["deleted"] is True
+    assert r_del.json()["users_removed"] >= 1
+
+
+def test_community_sightings_nasa_de421_verification():
+    # Soirée du 7 février 2027 à Dakar : croissant clairement visible à l'œil nu (Odeh Zone A)
+    r_ok = client.post("/sightings/report", json={
+        "reporter": "Observateur Dakar",
+        "country_code": "SN",
+        "city": "Dakar",
+        "region": "Dakar",
+        "lat": 14.6937,
+        "lon": -17.4441,
+        "date": "2027-02-07",
+        "utc_offset": 0,
+        "method": "naked_eye",
+        "notes": "Croissant très fin visible à l'ouest",
+        "lang": "fr",
+    })
+    assert r_ok.status_code == 200
+    assert r_ok.json()["scientifically_plausible"] is True
+
+    # Soirée du 6 février 2027 à Dakar (jour de conjonction) : croissant impossible
+    r_bad = client.post("/sightings/report", json={
+        "reporter": "Test Conjonction",
+        "country_code": "SN",
+        "city": "Dakar",
+        "region": "Dakar",
+        "lat": 14.6937,
+        "lon": -17.4441,
+        "date": "2027-02-06",
+        "utc_offset": 0,
+        "method": "naked_eye",
+        "notes": "Test faux signalement",
+        "lang": "fr",
+    })
+    assert r_bad.status_code == 200
+    assert r_bad.json()["scientifically_plausible"] is False
+
+    r_list = client.get("/sightings?country_code=SN")
+    assert r_list.status_code == 200
+    assert r_list.json()["verified_count"] >= 1
+    assert r_list.json()["flagged_count"] >= 1
+
+
+def test_native_language_weather_alerts_detection():
+    for cc, expected_lang in [("SN", "fr"), ("US", "en"), ("SA", "ar"), ("ES", "es"), ("BR", "pt"), ("JP", "ja")]:
+        r = client.get(f"/weather/alerts?country_code={cc}&city=Test&lat=14.69&lon=-17.44")
+        assert r.status_code == 200
+        assert r.json()["lang"] == expected_lang

@@ -1,10 +1,17 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_compass/flutter_compass.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:share_plus/share_plus.dart';
 
 import 'cosmic.dart';
 import 'data.dart';
@@ -39,7 +46,21 @@ class WeerWiApp extends StatelessWidget {
 
 enum _AppStage { login, verifyOtp, locationPermission, ready }
 
-enum _PhoneModal { none, dialPicker, langPicker, notifications, localitySearch, regionExplorer, profile, bulletin, guestRestriction }
+enum _PhoneModal {
+  none,
+  dialPicker,
+  langPicker,
+  notifications,
+  localitySearch,
+  regionExplorer,
+  profile,
+  bulletin,
+  guestRestriction,
+  shareCard,
+  reportSighting,
+  legalInfo,
+  deleteAccountConfirm,
+}
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -193,6 +214,18 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   late final AnimationController _pulse;
   late final AnimationController _marqueeCtrl;
   final GlobalKey _tickerUnitKey = GlobalKey();
+  final GlobalKey _shareCardKey = GlobalKey();
+
+  // Capteurs mobiles natifs (boussole magnétique), mode hors-ligne, signalements communautaires & légal
+  double? _compassHeading;
+  StreamSubscription<CompassEvent>? _compassSub;
+  bool _offlineMode = false;
+  List<Map<String, dynamic>> _sightings = [];
+  bool _submittingSighting = false;
+  Map<String, dynamic>? _lastSightingResult;
+  final TextEditingController _sightingNoteCtrl = TextEditingController();
+  String _sightingMethod = 'naked_eye';
+  String _legalMode = 'privacy';
 
   @override
   void initState() {
@@ -203,6 +236,63 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       ..repeat(reverse: true);
     _marqueeCtrl = AnimationController(vsync: this, duration: const Duration(seconds: 16))..repeat();
     _loadWorldCountries();
+    _initNativeSensorsAndPush();
+    _restoreSavedSession();
+  }
+
+  Future<void> _initNativeSensorsAndPush() async {
+    if (kIsWeb) return;
+    try {
+      _compassSub = FlutterCompass.events?.listen((ev) {
+        if (mounted && ev.heading != null) {
+          setState(() => _compassHeading = ev.heading);
+        }
+      });
+    } catch (_) {}
+    try {
+      final fm = FirebaseMessaging.instance;
+      await fm.requestPermission(alert: true, badge: true, sound: true);
+      final token = await fm.getToken();
+      if (token != null && token.isNotEmpty) {
+        await Api.registerFcmToken(
+          subscriberId: _authIdentity ?? 'device_${_city.countryCode}',
+          fcmToken: token,
+          platform: 'mobile',
+          city: _city,
+          lang: _lang,
+        );
+      }
+      FirebaseMessaging.onMessage.listen((msg) {
+        if (!mounted) return;
+        final notif = msg.notification;
+        if (notif != null) {
+          _triggerPushPreview({
+            'title': notif.title ?? 'WeerWi',
+            'body': notif.body ?? '',
+            'category': (msg.data['category'] as String?) ?? 'country_weather_daily',
+            'level': 'good',
+          });
+        }
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _restoreSavedSession() async {
+    final sess = await LocalCache.loadSession();
+    if (!mounted || sess == null) return;
+    final rawCity = sess['city'] as Map<String, dynamic>?;
+    if (rawCity == null) return;
+    final savedCity = City.fromJson(rawCity);
+    final savedLang = (sess['lang'] as String?) ?? langForCountry(savedCity.countryCode);
+    setState(() {
+      _authIdentity = sess['identity'] as String?;
+      _userFullName = sess['full_name'] as String?;
+      _isGuest = (sess['is_guest'] as bool?) ?? false;
+      _city = savedCity;
+      _lang = savedLang;
+      _stage = _AppStage.ready;
+    });
+    _loadAllForCurrentCity();
   }
 
   Future<void> _loadWorldCountries() async {
@@ -225,6 +315,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     _countrySearchCtrl.dispose();
     _localitySearchCtrl.dispose();
     _regionFilterCtrl.dispose();
+    _sightingNoteCtrl.dispose();
+    _compassSub?.cancel();
     _searchDebounce?.cancel();
     _mainScrollCtrl.dispose();
     _float.dispose();
@@ -429,8 +521,31 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   Future<void> _authorizeAndDetectGps() async {
     setState(() => _gpsLoading = true);
     try {
+      double? nativeLat;
+      double? nativeLon;
+      // Sur mobile natif (Android/iOS), utilise le vrai capteur GPS du téléphone
+      if (!kIsWeb && _preferredCountryCode == null) {
+        try {
+          var perm = await Geolocator.checkPermission();
+          if (perm == LocationPermission.denied) {
+            perm = await Geolocator.requestPermission();
+          }
+          if (perm == LocationPermission.whileInUse || perm == LocationPermission.always) {
+            final pos = await Geolocator.getCurrentPosition(
+              locationSettings: const LocationSettings(accuracy: LocationAccuracy.medium),
+            ).timeout(const Duration(seconds: 8));
+            nativeLat = pos.latitude;
+            nativeLon = pos.longitude;
+          }
+        } catch (_) {}
+      }
       final targetLang = _preferredCountryCode != null ? langForCountry(_preferredCountryCode!) : null;
-      final info = await Api.gpsLocate(countryCode: _preferredCountryCode, lang: targetLang);
+      final info = await Api.gpsLocate(
+        lat: nativeLat,
+        lon: nativeLon,
+        countryCode: _preferredCountryCode,
+        lang: targetLang,
+      );
       if (!mounted) return;
       final detected = City.fromJson(info);
       final autoLang = langForCountry(detected.countryCode);
@@ -447,6 +562,21 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         _regionCount = (info['region_count'] as int?) ?? 14;
         _stage = _AppStage.ready;
       });
+      if (!_isGuest && (_authIdentity ?? '').isNotEmpty) {
+        Api.loginAccount(
+          contact: _authIdentity!,
+          password: _passCtrl.text,
+          firstName: _userFullName ?? '',
+          countryCode: detected.countryCode,
+        ).catchError((_) => <String, dynamic>{});
+        LocalCache.saveSession(
+          identity: _authIdentity!,
+          fullName: _userFullName ?? '',
+          isGuest: false,
+          city: detected,
+          lang: autoLang,
+        );
+      }
       _loadAllForCurrentCity();
     } catch (_) {
       if (!mounted) return;
@@ -611,6 +741,105 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     _loadRegions();
     _loadWorldTop5();
     _loadNotificationsFeed();
+    _loadSightings();
+  }
+
+  Future<void> _loadSightings() async {
+    try {
+      final res = await Api.sightings(countryCode: _city.countryCode, limit: 15);
+      if (mounted) {
+        setState(() {
+          _sightings = ((res['sightings'] as List?) ?? []).cast<Map<String, dynamic>>();
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _submitCommunitySighting() async {
+    setState(() {
+      _submittingSighting = true;
+      _lastSightingResult = null;
+    });
+    try {
+      final reporter = (_userFullName != null && _userFullName!.trim().isNotEmpty)
+          ? _userFullName!.trim()
+          : (_authIdentity != null ? _maskedIdentity(_authIdentity) : _tr('Observateur', 'Observer'));
+      final res = await Api.reportSighting(
+        reporter: reporter,
+        city: _city,
+        date: _date,
+        method: _sightingMethod,
+        notes: _sightingNoteCtrl.text.trim(),
+        lang: _lang,
+      );
+      if (mounted) {
+        setState(() {
+          _lastSightingResult = res;
+          _sightingNoteCtrl.clear();
+        });
+        _loadSightings();
+      }
+    } catch (_) {
+    } finally {
+      if (mounted) setState(() => _submittingSighting = false);
+    }
+  }
+
+  Future<void> _deleteCurrentAccount() async {
+    final id = _authIdentity;
+    if (id != null && id.isNotEmpty) {
+      try {
+        await Api.deleteAccount(id);
+      } catch (_) {}
+    }
+    try {
+      await FirebaseAuth.instance.currentUser?.delete();
+    } catch (_) {}
+    await LocalCache.clearSession();
+    if (!mounted) return;
+    setState(() {
+      _modal = _PhoneModal.none;
+      _authIdentity = null;
+      _userFullName = null;
+      _isGuest = false;
+      _stage = _AppStage.login;
+    });
+  }
+
+  Future<void> _shareVisualCard() async {
+    final d = _eveningData;
+    final phase = _tx(d?['phase']);
+    final badge = _tx(d?['badge_text']);
+    final sunset = d?['sunset'] ?? '—';
+    final moonset = d?['moonset'] ?? '—';
+    final shareText = '🌙 WeerWi • ${_city.flag} ${_city.name}, $_countryLabel\n'
+        '📅 ${frDate(_date, weekday: true, lang: _lang)}\n'
+        '✨ $phase — $badge\n'
+        '🌅 ${_tr('Coucher Soleil', 'Sunset')}: $sunset  •  🌙 ${_tr('Coucher Lune', 'Moonset')}: $moonset\n'
+        'NASA JPL DE421 · Yallop & Odeh';
+    try {
+      final boundary = _shareCardKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
+      if (boundary != null && !kIsWeb) {
+        final image = await boundary.toImage(pixelRatio: 2.5);
+        final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+        if (byteData != null) {
+          final bytes = byteData.buffer.asUint8List();
+          await Share.shareXFiles(
+            [XFile.fromData(bytes, name: 'weerwi_hilal.png', mimeType: 'image/png')],
+            text: shareText,
+          );
+          return;
+        }
+      }
+      await Share.share(shareText);
+    } catch (_) {
+      await Clipboard.setData(ClipboardData(text: shareText));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(_tr('Carte texte copiée pour partage !', 'Share card text copied!'))),
+        );
+      }
+    }
   }
 
   Future<void> _loadWorldTop5() async {
@@ -728,15 +957,30 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       _loadingEvening = true;
       _errorEvening = null;
     });
+    final cacheKey = 'evening_${_city.countryCode}_${_city.name}_${isoDate(_date)}';
     try {
       final res = await Api.evening(_city, _date, lang: _lang);
-      if (mounted) setState(() => _eveningData = res);
-    } catch (_) {
+      await LocalCache.putJson(cacheKey, res);
       if (mounted) {
-        setState(() => _errorEvening = _tr(
-              'Impossible de charger les données de la soirée.',
-              'Unable to load evening data.',
-            ));
+        setState(() {
+          _eveningData = res;
+          _offlineMode = false;
+        });
+      }
+    } catch (_) {
+      final cached = await LocalCache.getJson(cacheKey);
+      if (mounted) {
+        if (cached != null) {
+          setState(() {
+            _eveningData = cached;
+            _offlineMode = true;
+          });
+        } else {
+          setState(() => _errorEvening = _tr(
+                'Impossible de charger les données de la soirée.',
+                'Unable to load evening data.',
+              ));
+        }
       }
     } finally {
       if (mounted) setState(() => _loadingEvening = false);
@@ -748,11 +992,14 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       _loadingMonth = true;
       _errorMonth = null;
     });
+    final cacheKey = 'month_${_city.countryCode}_${_city.name}_${_calYear}_$_calMonth';
     try {
       final res = await Api.month(_city, _calYear, _calMonth, lang: _lang);
+      await LocalCache.putJson(cacheKey, res);
       if (mounted) {
         setState(() {
           _monthData = res;
+          _offlineMode = false;
           final days = (res['days'] as List?) ?? [];
           if (days.isNotEmpty) {
             final todayIso = isoDate(_date);
@@ -764,11 +1011,19 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         });
       }
     } catch (_) {
+      final cached = await LocalCache.getJson(cacheKey);
       if (mounted) {
-        setState(() => _errorMonth = _tr(
-              'Impossible de charger le calendrier mensuel.',
-              'Unable to load the monthly calendar.',
-            ));
+        if (cached != null) {
+          setState(() {
+            _monthData = cached;
+            _offlineMode = true;
+          });
+        } else {
+          setState(() => _errorMonth = _tr(
+                'Impossible de charger le calendrier mensuel.',
+                'Unable to load the monthly calendar.',
+              ));
+        }
       }
     } finally {
       if (mounted) setState(() => _loadingMonth = false);
@@ -1848,6 +2103,18 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         break;
       case _PhoneModal.guestRestriction:
         content = _buildGuestRestrictionModalCard();
+        break;
+      case _PhoneModal.shareCard:
+        content = _buildShareCardModalCard();
+        break;
+      case _PhoneModal.reportSighting:
+        content = _buildReportSightingModalCard();
+        break;
+      case _PhoneModal.legalInfo:
+        content = _buildLegalInfoModalCard();
+        break;
+      case _PhoneModal.deleteAccountConfirm:
+        content = _buildDeleteAccountConfirmModalCard();
         break;
       case _PhoneModal.none:
         return const SizedBox.shrink();
@@ -3087,6 +3354,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                     try {
                       FirebaseAuth.instance.signOut();
                     } catch (_) {}
+                    LocalCache.clearSession();
                     setState(() {
                       _modal = _PhoneModal.none;
                       _authIdentity = null;
@@ -3101,6 +3369,391 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              TextButton(
+                style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                onPressed: () => setState(() {
+                  _legalMode = 'privacy';
+                  _modal = _PhoneModal.legalInfo;
+                }),
+                child: Text(_tr('Confidentialité', 'Privacy Policy'),
+                    style: const TextStyle(color: Colors.white54, fontSize: 10.5)),
+              ),
+              const Text('·', style: TextStyle(color: Colors.white30)),
+              TextButton(
+                style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                onPressed: () => setState(() {
+                  _legalMode = 'terms';
+                  _modal = _PhoneModal.legalInfo;
+                }),
+                child: Text(_tr('Conditions', 'Terms of Service'),
+                    style: const TextStyle(color: Colors.white54, fontSize: 10.5)),
+              ),
+              const Text('·', style: TextStyle(color: Colors.white30)),
+              TextButton(
+                style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                onPressed: () => setState(() => _modal = _PhoneModal.deleteAccountConfirm),
+                child: Text(_tr('Supprimer mon compte', 'Delete My Account'),
+                    style: TextStyle(color: kRed.withOpacity(0.85), fontSize: 10.5, fontWeight: FontWeight.w700)),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDeleteAccountConfirmModalCard() {
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: const Color(0xFF101432),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: kRed.withOpacity(0.65), width: 1.4),
+        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.7), blurRadius: 24)],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.delete_forever_rounded, color: kRed, size: 36),
+          const SizedBox(height: 10),
+          Text(
+            _tr('Supprimer mon compte', 'Delete My Account'),
+            style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w900),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            _tr(
+              'Cette action supprime définitivement votre compte, vos préférences et vos abonnements aux notifications (conformité App Store & Play Store).',
+              'This permanently deletes your account, preferences, and notification subscriptions (App Store & Play Store compliance).',
+            ),
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: Colors.white70, fontSize: 12, height: 1.45),
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Expanded(
+                child: TextButton(
+                  onPressed: () => setState(() => _modal = _PhoneModal.profile),
+                  child: Text(_tr('Fermer', 'Close'), style: const TextStyle(color: Colors.white70)),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: kRed,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  onPressed: _deleteCurrentAccount,
+                  child: Text(_tr('Supprimer', 'Delete'), style: const TextStyle(fontWeight: FontWeight.w900)),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLegalInfoModalCard() {
+    final isPriv = _legalMode == 'privacy';
+    return Container(
+      constraints: const BoxConstraints(maxHeight: 520),
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: const Color(0xFF101432),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: kCyan.withOpacity(0.5), width: 1.3),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(isPriv ? Icons.shield_rounded : Icons.gavel_rounded, color: kCyan, size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  isPriv ? _tr('Politique de Confidentialité', 'Privacy Policy') : _tr('Conditions d’Utilisation', 'Terms of Service'),
+                  style: const TextStyle(color: Colors.white, fontSize: 14.5, fontWeight: FontWeight.w900),
+                ),
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                onPressed: () => setState(() => _modal = _PhoneModal.none),
+                icon: const Icon(Icons.cancel_rounded, color: Colors.white70, size: 20),
+              ),
+            ],
+          ),
+          const Divider(height: 12, color: Colors.white12),
+          Flexible(
+            child: SingleChildScrollView(
+              child: Text(
+                isPriv
+                    ? _tr(
+                        '• Localisation GPS : utilisée uniquement pour vos éphémérides NASA JPL DE421, les régions de votre pays et vos alertes météo en direct. Jamais revendue.\n\n'
+                        '• Compte facultatif : vous pouvez utiliser WeerWi sans compte. Les comptes enregistrés sont stockés de manière sécurisée.\n\n'
+                        '• Suppression : vous pouvez supprimer votre compte et vos abonnements push à tout moment depuis votre Profil.\n\n'
+                        '• Version web : ${Api.privacyUrl(_lang)}',
+                        '• GPS Location: used solely for NASA JPL DE421 ephemerides, country regions, and live weather alerts. Never sold.\n\n'
+                        '• Optional Account: WeerWi can be used without an account. Registered accounts are stored securely.\n\n'
+                        '• Deletion: you may permanently delete your account and push subscriptions anytime from Profile.\n\n'
+                        '• Web URL: ${Api.privacyUrl(_lang)}',
+                      )
+                    : _tr(
+                        '• Vocation scientifique : calculs basés sur NASA JPL DE421 et critères internationaux de Yallop (1997) & Odeh (2004).\n\n'
+                        '• Annonces officielles : les débuts des mois lunaires (Ramadan, Aïd) relèvent des autorités religieuses officielles de chaque pays.\n\n'
+                        '• Signalements communautaires : chaque observation déclarée est automatiquement vérifiée par nos algorithmes astronomiques.\n\n'
+                        '• Version web : ${Api.termsUrl(_lang)}',
+                        '• Scientific Purpose: based on NASA JPL DE421 ephemerides and international Yallop (1997) & Odeh (2004) criteria.\n\n'
+                        '• Official Announcements: official starts of lunar months remain under each country’s religious committees.\n\n'
+                        '• Community Sightings: every submitted sighting is automatically cross-checked against astronomical physics.\n\n'
+                        '• Web URL: ${Api.termsUrl(_lang)}',
+                      ),
+                style: const TextStyle(color: Colors.white70, fontSize: 12, height: 1.5),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildShareCardModalCard() {
+    final d = _eveningData;
+    final illum = toD(d?['illumination']) ?? 0;
+    final waxing = (d?['waxing'] as bool?) ?? true;
+    final phase = _tx(d?['phase']);
+    final badge = _tx(d?['badge_text']);
+    final col = levelColor(d?['badge_level'] as String?);
+    final wx = d?['weather_current'] as Map<String, dynamic>?;
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0E122E),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: kGold.withOpacity(0.55), width: 1.4),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.share_rounded, color: kGold, size: 19),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  _tr('Partager la carte visuelle', 'Share Visual Card'),
+                  style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w900),
+                ),
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                onPressed: () => setState(() => _modal = _PhoneModal.none),
+                icon: const Icon(Icons.cancel_rounded, color: Colors.white70, size: 20),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          RepaintBoundary(
+            key: _shareCardKey,
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(20),
+                gradient: const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0xFF0B0F2C), Color(0xFF1A1645), Color(0xFF0A0D22)],
+                ),
+                border: Border.all(color: kGold.withOpacity(0.65), width: 1.5),
+              ),
+              child: Column(
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text('🌙 WeerWi', style: TextStyle(color: kGold, fontWeight: FontWeight.w900, fontSize: 14)),
+                      Text('${_city.flag} ${_city.name}',
+                          style: const TextStyle(color: Colors.white70, fontSize: 11.5, fontWeight: FontWeight.w700)),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  CustomPaint(size: const Size(86, 86), painter: MoonPainter(illumination: illum, waxing: waxing, glow: 0.9)),
+                  const SizedBox(height: 10),
+                  Text(phase, style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w900)),
+                  const SizedBox(height: 3),
+                  Text(frDate(_date, weekday: true, lang: _lang),
+                      style: const TextStyle(color: Colors.white60, fontSize: 11)),
+                  const SizedBox(height: 8),
+                  Pill(badge, col),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 6,
+                    alignment: WrapAlignment.center,
+                    children: [
+                      Text('🌅 ${d?['sunset'] ?? '—'}', style: const TextStyle(color: kGold, fontSize: 12, fontWeight: FontWeight.bold)),
+                      Text('🌙 ${d?['moonset'] ?? '—'}', style: const TextStyle(color: kCyan, fontSize: 12, fontWeight: FontWeight.bold)),
+                      if (wx != null && wx['temp'] != null)
+                        Text('${wx['icon'] ?? '🌤️'} ${(wx['temp'] as num).toStringAsFixed(0)}°C',
+                            style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  const Text('NASA JPL DE421 · Yallop & Odeh · 195 Countries',
+                      style: TextStyle(color: Colors.white38, fontSize: 9.5)),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            height: 42,
+            child: ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: kGold,
+                foregroundColor: kInk,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              ),
+              onPressed: _shareVisualCard,
+              icon: const Icon(Icons.send_rounded, size: 16),
+              label: Text(_tr('Partager (WhatsApp / Réseaux)', 'Share (WhatsApp / Social)'),
+                  style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12.5)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildReportSightingModalCard() {
+    final res = _lastSightingResult;
+    final plausible = (res?['scientifically_plausible'] as bool?) ?? false;
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: const Color(0xFF101432),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: kGold.withOpacity(0.55), width: 1.4),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.visibility_rounded, color: kGold, size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  _tr('Déclarer une observation', 'Report Crescent Sighting'),
+                  style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w900),
+                ),
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                onPressed: () => setState(() => _modal = _PhoneModal.none),
+                icon: const Icon(Icons.cancel_rounded, color: Colors.white70, size: 20),
+              ),
+            ],
+          ),
+          Text(
+            '${_city.flag} ${_city.name}, $_countryLabel • ${frDate(_date, lang: _lang)}',
+            style: const TextStyle(color: Colors.white60, fontSize: 11),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: _miniChip(
+                  _tr('Œil nu', 'Naked eye'),
+                  _sightingMethod == 'naked_eye',
+                  kGold,
+                  () => setState(() => _sightingMethod = 'naked_eye'),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: _miniChip(
+                  _tr('Jumelles', 'Binoculars'),
+                  _sightingMethod == 'binoculars',
+                  kCyan,
+                  () => setState(() => _sightingMethod = 'binoculars'),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: _miniChip(
+                  _tr('Télescope', 'Telescope'),
+                  _sightingMethod == 'telescope',
+                  kViolet,
+                  () => setState(() => _sightingMethod = 'telescope'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _sightingNoteCtrl,
+            maxLines: 2,
+            style: const TextStyle(color: Colors.white, fontSize: 12.5),
+            decoration: InputDecoration(
+              hintText: _tr('Note d’observation (ex : ciel dégagé à l’ouest)…', 'Sighting note (e.g. clear western horizon)…'),
+              hintStyle: const TextStyle(color: Colors.white38, fontSize: 11.5),
+              filled: true,
+              fillColor: Colors.white.withOpacity(0.05),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+          ),
+          if (res != null) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: (plausible ? kGreen : kRed).withOpacity(0.14),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: (plausible ? kGreen : kRed).withOpacity(0.6)),
+              ),
+              child: Text(
+                plausible
+                    ? _tr('✅ Observation cohérente avec NASA JPL DE421 (${res['astro_verdict']}).',
+                        '✅ Sighting consistent with NASA JPL DE421 (${res['astro_verdict']}).')
+                    : _tr('⚠️ Alerte scientifique : le croissant est calculé invisible à cette position (${res['astro_verdict']}).',
+                        '⚠️ Scientific alert: crescent is calculated invisible at this location (${res['astro_verdict']}).'),
+                style: TextStyle(color: plausible ? kGreen : kRed, fontSize: 11.5, fontWeight: FontWeight.w700),
+              ),
+            ),
+          ],
+          const SizedBox(height: 12),
+          SizedBox(
+            height: 42,
+            child: ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: kGold,
+                foregroundColor: kInk,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              onPressed: _submittingSighting ? null : _submitCommunitySighting,
+              icon: _submittingSighting
+                  ? const SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2, color: kInk))
+                  : const Icon(Icons.verified_rounded, size: 17),
+              label: Text(
+                _tr('Vérifier & Publier (NASA DE421)', 'Verify & Submit (NASA DE421)'),
+                style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12),
+              ),
+            ),
           ),
         ],
       ),
@@ -3926,8 +4579,22 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           ErrorBlock(_errorEvening!, onRetry: _loadEvening),
         ],
         if (d != null && !_loadingEvening) ...[
+          if (_offlineMode) ...[
+            const SizedBox(height: 10),
+            Center(
+              child: Pill(
+                _tr('Mode hors-ligne (données en cache)', 'Offline Mode (Cached Data)'),
+                kOrange,
+                icon: Icons.cloud_off_rounded,
+              ),
+            ),
+          ],
           const SizedBox(height: 14),
           _buildSunMoonTimesBar(d),
+          if (d['weather_current'] != null) ...[
+            const SizedBox(height: 14),
+            _buildLiveWeatherCard(d['weather_current'] as Map<String, dynamic>),
+          ],
           const SizedBox(height: 14),
           _buildCompassAndTurbulenceCard(d),
           const SizedBox(height: 14),
@@ -3950,6 +4617,67 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           _buildEveningGauges(d),
         ],
       ],
+    );
+  }
+
+  Widget _buildLiveWeatherCard(Map<String, dynamic> wx) {
+    final temp = wx['temp'] as num?;
+    final tMin = wx['temp_min'] as num?;
+    final tMax = wx['temp_max'] as num?;
+    final wind = wx['wind_speed'] as num?;
+    final hum = wx['humidity'] as num?;
+    final rain = wx['precip_prob'] as num?;
+    final uv = wx['uv_max'] as num?;
+    final icon = (wx['icon'] as String?) ?? '🌤️';
+    final cond = (wx['condition'] as String?) ?? '';
+
+    return Glass(
+      accent: kCyan,
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SectionTitle(
+            '${_tr('MÉTÉO LOCALE EN DIRECT', 'LIVE LOCAL WEATHER')} • ${_city.name.toUpperCase()}',
+            icon: Icons.wb_cloudy_rounded,
+            color: kCyan,
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Text(icon, style: const TextStyle(fontSize: 32)),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${temp != null ? '${temp.toStringAsFixed(0)}°C' : '—'}  •  $cond',
+                      style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w900),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${tMin != null && tMax != null ? '${tMin.toStringAsFixed(0)}° / ${tMax.toStringAsFixed(0)}°C  •  ' : ''}'
+                      '${_tr('Pluie', 'Rain')}: ${rain != null ? '${rain.toStringAsFixed(0)}%' : '—'}',
+                      style: const TextStyle(color: Colors.white70, fontSize: 11.5),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              Pill('${_tr('Vent', 'Wind')}: ${wind != null ? '${wind.toStringAsFixed(0)} km/h' : '—'}', kCyan, icon: Icons.air_rounded),
+              Pill('${_tr('Humidité', 'Humidity')}: ${hum != null ? '${hum.toStringAsFixed(0)}%' : '—'}', kViolet, icon: Icons.water_drop_rounded),
+              if (uv != null) Pill('UV ${uv.toStringAsFixed(1)}', uv >= 8 ? kOrange : kGold, icon: Icons.wb_sunny_rounded),
+            ],
+          ),
+        ],
+      ),
     );
   }
 
@@ -3987,6 +4715,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                   sunAz: sunAz,
                   moonAlt: moonAlt,
                   westLabel: _isEn ? 'W' : 'O',
+                  deviceHeadingDeg: _compassHeading,
                 ),
               ),
               const SizedBox(width: 14),
@@ -4018,6 +4747,14 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                       moonAlt < 6 ? kOrange : kCyan,
                       icon: Icons.air_rounded,
                     ),
+                    if (_compassHeading != null) ...[
+                      const SizedBox(height: 6),
+                      Pill(
+                        '${_tr('Boussole directe', 'Live Magnetic Compass')}: ${_compassHeading!.toStringAsFixed(0)}°',
+                        kGreen,
+                        icon: Icons.explore_rounded,
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -4319,6 +5056,33 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: () => setState(() => _modal = _PhoneModal.shareCard),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: kViolet.withOpacity(0.14),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: kViolet.withOpacity(0.5)),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Icon(Icons.share_rounded, size: 14, color: kViolet),
+                    const SizedBox(width: 6),
+                    Text(
+                      _tr('Partager la carte visuelle', 'Share Visual Card'),
+                      style: const TextStyle(color: kViolet, fontSize: 11.5, fontWeight: FontWeight.w800),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           ),
         ],
       ),
@@ -4900,9 +5664,93 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           const SizedBox(height: 16),
           _buildCityEveningsDetail(h),
           const SizedBox(height: 16),
+          _buildCommunitySightingsCard(),
+          const SizedBox(height: 16),
           _buildNationalCitiesComparisonTable(h),
         ],
       ],
+    );
+  }
+
+  Widget _buildCommunitySightingsCard() {
+    final verified = _sightings.where((s) => s['scientifically_plausible'] == true).length;
+    return Glass(
+      accent: kGreen,
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SectionTitle(
+            _tr('SIGNALEMENTS COMMUNAUTAIRES (VÉRIFIÉS NASA DE421)', 'VERIFIED COMMUNITY SIGHTINGS (NASA DE421)'),
+            icon: Icons.verified_user_rounded,
+            color: kGreen,
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  _tr(
+                    '${_city.flag} $_countryLabel : $verified observation(s) scientifiquement cohérente(s)',
+                    '${_city.flag} $_countryLabel: $verified scientifically plausible sighting(s)',
+                  ),
+                  style: const TextStyle(color: Colors.white70, fontSize: 11.5),
+                ),
+              ),
+              const SizedBox(width: 8),
+              InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: () => setState(() {
+                  _lastSightingResult = null;
+                  _modal = _PhoneModal.reportSighting;
+                }),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: kGold.withOpacity(0.18),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: kGold.withOpacity(0.6)),
+                  ),
+                  child: Text(
+                    _tr('+ Signaler', '+ Report'),
+                    style: const TextStyle(color: kGold, fontSize: 11, fontWeight: FontWeight.w900),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (_sightings.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            ..._sightings.take(3).map((s) {
+              final ok = s['scientifically_plausible'] == true;
+              return Container(
+                margin: const EdgeInsets.only(bottom: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                decoration: BoxDecoration(
+                  color: Colors.white.withOpacity(0.04),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: (ok ? kGreen : kRed).withOpacity(0.4)),
+                ),
+                child: Row(
+                  children: [
+                    Icon(ok ? Icons.check_circle_rounded : Icons.warning_amber_rounded,
+                        color: ok ? kGreen : kRed, size: 15),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        '${s['city']} • ${s['reporter']} (${s['date_iso']}) — ${s['astro_verdict']}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Colors.white70, fontSize: 11),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }),
+          ],
+        ],
+      ),
     );
   }
 

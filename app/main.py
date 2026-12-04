@@ -1,34 +1,78 @@
 import asyncio
+from collections import defaultdict, deque
+from contextlib import asynccontextmanager
 import datetime as dt
 import html
 import os
 import random
+import time
 from typing import Optional
 
 import httpx
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 import astro
+import db
 import notif_i18n
+import push_service
 
-# Stockage en mémoire des codes de vérification OTP (contact -> code à 6 chiffres)
-_OTP_STORE: dict[str, str] = {}
-# Stockage en mémoire des abonnés aux notifications Hilal mondiales
-_SUBSCRIBERS: dict[str, dict] = {}
 # Cache en mémoire des localités découvertes en direct par région pour les 195 pays du monde
 _LIVE_REGION_LOCALITIES_CACHE: dict[tuple[str, str, str], list[dict]] = {}
+# Protection anti-abus (Rate Limiter en mémoire par IP et route)
+_RATE_BUCKETS: dict[tuple[str, str], deque] = defaultdict(deque)
+
+
+def _check_rate_limit(request: Request, bucket: str, max_calls: int, window_sec: int = 60) -> None:
+    ip = (request.client.host if request.client else "unknown")
+    now = time.monotonic()
+    q = _RATE_BUCKETS[(ip, bucket)]
+    while q and (now - q[0]) > window_sec:
+        q.popleft()
+    if len(q) >= max_calls:
+        raise HTTPException(429, "Trop de requêtes. Veuillez patienter un instant.")
+    q.append(now)
+
+
+@asynccontextmanager
+async def _lifespan(app_instance: FastAPI):
+    db.init_db()
+    sched_task = asyncio.create_task(push_service.background_scheduler_loop(_build_country_weather_bundle))
+    try:
+        yield
+    finally:
+        sched_task.cancel()
+        try:
+            await sched_task
+        except asyncio.CancelledError:
+            pass
+
 
 app = FastAPI(
     title="WeerWi API",
     description="Observatoire scientifique mondial du croissant lunaire sur les 5 continents "
-                "(NASA JPL DE421, critères Yallop & Odeh, Top 5 mondial & alertes abonnés, météo Open-Meteo)",
-    version="3.0.0",
+                "(NASA JPL DE421, critères Yallop & Odeh, Top 5 mondial, alertes météo 195 pays, 13 langues)",
+    version="5.0.0",
+    lifespan=_lifespan,
 )
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+_cors_env = os.environ.get("WEERWI_CORS_ORIGINS", "").strip()
+_cors_origins = [o.strip() for o in _cors_env.split(",") if o.strip()] if _cors_env else [
+    "http://localhost:8000",
+    "http://127.0.0.1:8000",
+    "https://weerwi.app",
+    "https://www.weerwi.app",
+]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_cors_origins,
+    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization", "Accept"],
+)
 
 
 @app.middleware("http")
@@ -422,6 +466,11 @@ class SubscribeNotificationsRequest(BaseModel):
     country_code: str = "SN"
     lang: str = "fr"
     enabled: bool = True
+    fcm_token: Optional[str] = None
+    platform: str = "web"
+    lat: Optional[float] = None
+    lon: Optional[float] = None
+    city: str = ""
     topics: list[str] = [
         "world_top5_hilal",
         "country_weather_daily",
@@ -432,6 +481,45 @@ class SubscribeNotificationsRequest(BaseModel):
         "weather_turbulence",
         "white_days_full_moon",
     ]
+
+
+class LoginRequest(BaseModel):
+    contact: str
+    password: str = ""
+    first_name: str = ""
+    last_name: str = ""
+    channel: str = "sms"
+    country_code: str = "SN"
+
+
+class DeleteAccountRequest(BaseModel):
+    contact: str
+
+
+class RegisterTokenRequest(BaseModel):
+    subscriber_id: str
+    fcm_token: str
+    platform: str = "android"
+    country_code: str = "SN"
+    lang: str = "fr"
+    lat: Optional[float] = None
+    lon: Optional[float] = None
+    city: str = ""
+
+
+class SightingReportRequest(BaseModel):
+    reporter: str = "Observateur"
+    country_code: str = "SN"
+    city: str = "Dakar"
+    region: str = ""
+    lat: float
+    lon: float
+    date: Optional[str] = None
+    utc_offset: Optional[float] = None
+    sighting_time: str = ""
+    method: str = "naked_eye"  # naked_eye, binoculars, telescope
+    notes: str = ""
+    lang: Optional[str] = None
 
 
 def _offset(off, lon):
@@ -506,21 +594,49 @@ async def world_top5(
 
 @app.post("/notifications/subscribe")
 async def subscribe_notifications(req: SubscribeNotificationsRequest):
-    """Active ou désactive les alertes Hilal mondiales (Top 5 pays les plus favorables) pour un abonné."""
-    key = (req.subscriber_id or "anonymous").strip().lower()
-    _SUBSCRIBERS[key] = {
-        "subscriber_id": key,
-        "country_code": req.country_code.upper(),
-        "lang": astro.resolve_lang(req.lang, req.country_code),
-        "enabled": req.enabled,
-        "topics": req.topics,
-        "updated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
-    }
+    """Active ou désactive les alertes Hilal & Météo (persistantes en SQLite) pour un abonné."""
+    nlang = notif_i18n.country_notification_lang(req.country_code, req.lang)
+    res = db.upsert_subscriber(
+        subscriber_id=req.subscriber_id,
+        country_code=req.country_code,
+        lang=nlang,
+        enabled=req.enabled,
+        topics=req.topics,
+        fcm_token=req.fcm_token,
+        platform=req.platform,
+        lat=req.lat,
+        lon=req.lon,
+        city=req.city,
+    )
     return {
         "status": "subscribed" if req.enabled else "unsubscribed",
-        "subscriber": _SUBSCRIBERS[key],
-        "total_subscribers": sum(1 for s in _SUBSCRIBERS.values() if s["enabled"]),
+        "subscriber": res["subscriber"],
+        "total_subscribers": res["total_subscribers"],
     }
+
+
+@app.post("/notifications/register-token")
+async def register_fcm_token(req: RegisterTokenRequest):
+    """Enregistre le jeton FCM/APNs d'un téléphone Android/iOS pour les notifications push en arrière-plan."""
+    nlang = notif_i18n.country_notification_lang(req.country_code, req.lang)
+    res = db.upsert_subscriber(
+        subscriber_id=req.subscriber_id,
+        country_code=req.country_code,
+        lang=nlang,
+        enabled=True,
+        fcm_token=req.fcm_token,
+        platform=req.platform,
+        lat=req.lat,
+        lon=req.lon,
+        city=req.city,
+    )
+    return {"registered": True, "subscriber": res["subscriber"]}
+
+
+@app.post("/notifications/dispatch-now")
+async def dispatch_notifications_now(only_severe: bool = Query(False)):
+    """Déclenche immédiatement un cycle d'envoi push météo/alerte vers les abonnés actifs (FCM/APNs ou journal SQLite)."""
+    return await push_service.dispatch_weather_and_hilal_cycle(_build_country_weather_bundle, only_severe=only_severe)
 
 
 @app.get("/weather/alerts")
@@ -722,11 +838,17 @@ async def regions(
 ):
     """Scan complet de toutes les régions, départements, communes, quartiers et villages d'un pays + Point Sentinelle."""
     d = _parse_date(date)
-    return await asyncio.to_thread(astro.scan_country_regions, country, d, hijri_month, day_offset, lang)
+    res = await asyncio.to_thread(astro.scan_country_regions, country, d, hijri_month, day_offset, lang)
+    nlang = notif_i18n.country_notification_lang(country, lang)
+    if nlang not in ("fr", "en"):
+        res = dict(res)
+        notif_i18n.localize_regions_rule(res, nlang)
+    return res
 
 
 @app.get("/localities/search")
 async def search_localities(
+    request: Request,
     q: str = Query("", description="Nom du village, quartier, commune ou ville"),
     country: str = Query("SN", description="Code pays ISO (ex: SN, ML, FR, US)"),
     lang: Optional[str] = Query("fr"),
@@ -737,6 +859,7 @@ async def search_localities(
       1. Base hiérarchique embarquée (300+ quartiers, communes et villages officiels du Sénégal + 195 pays)
       2. Enrichissement temps réel via GeoNames / Open-Meteo Geocoding (~14 000 villages et quartiers du Sénégal & du monde)
     """
+    _check_rate_limit(request, "search", max_calls=80, window_sec=60)
     cc = (country or "SN").upper()
     resolved_lang = astro.resolve_lang(lang, cc)
     cat = astro.COUNTRIES_CATALOG.get(cc, astro.COUNTRIES_CATALOG["SN"])
@@ -1075,13 +1198,14 @@ async def evaluate_locality(
 
 
 @app.post("/auth/send-code")
-async def auth_send_code(req: SendOtpRequest):
-    """Génère et envoie un code de vérification à 6 chiffres par SMS ou E-mail lors de la création de compte."""
+async def auth_send_code(req: SendOtpRequest, request: Request):
+    """Génère, persiste en SQLite et envoie un code de vérification à 6 chiffres par SMS ou E-mail."""
+    _check_rate_limit(request, "otp", max_calls=8, window_sec=60)
     key = req.contact.strip().lower()
     if not key:
         raise HTTPException(400, "Contact manquant.")
     code = f"{random.randint(100000, 999999)}"
-    _OTP_STORE[key] = code
+    db.save_otp(key, code, req.first_name, req.last_name, req.channel)
     channel_label = "SMS" if req.channel == "sms" else "E-mail"
     return {
         "status": "sent",
@@ -1094,16 +1218,109 @@ async def auth_send_code(req: SendOtpRequest):
 
 @app.post("/auth/verify-code")
 async def auth_verify_code(req: VerifyOtpRequest):
-    """Vérifie le code OTP à 6 chiffres saisi par l'utilisateur."""
+    """Vérifie le code OTP à 6 chiffres en SQLite et active le compte utilisateur."""
     key = req.contact.strip().lower()
-    expected = _OTP_STORE.get(key)
     entered = req.code.strip()
     if not entered or len(entered) < 4:
         raise HTTPException(400, "Code invalide.")
-    if expected is not None and entered != expected:
-        raise HTTPException(400, "Le code saisi est incorrect.")
-    _OTP_STORE.pop(key, None)
-    return {"verified": True, "contact": req.contact.strip()}
+    ok, otp_info = db.verify_and_consume_otp(key, entered)
+    if not ok:
+        raise HTTPException(400, "Le code saisi est incorrect ou expiré.")
+    user = db.upsert_user(
+        contact=key,
+        first_name=(otp_info or {}).get("first_name", ""),
+        last_name=(otp_info or {}).get("last_name", ""),
+        channel=(otp_info or {}).get("channel", "sms"),
+        verified=True,
+    )
+    return {"verified": True, "contact": req.contact.strip(), "user": user}
+
+
+@app.post("/auth/login")
+async def auth_login(req: LoginRequest):
+    """Enregistre ou authentifie un compte utilisateur de façon persistante en SQLite."""
+    key = req.contact.strip().lower()
+    if not key:
+        raise HTTPException(400, "Contact manquant.")
+    user = db.upsert_user(
+        contact=key,
+        first_name=req.first_name,
+        last_name=req.last_name,
+        password=req.password,
+        channel=req.channel,
+        country_code=req.country_code,
+        verified=True,
+    )
+    return {"authenticated": True, "user": user}
+
+
+@app.delete("/auth/account")
+async def auth_delete_account(req: DeleteAccountRequest):
+    """Suppression définitive du compte et de ses abonnements (conformité App Store & Play Store)."""
+    key = req.contact.strip().lower()
+    if not key:
+        raise HTTPException(400, "Contact manquant.")
+    return db.delete_account(key)
+
+
+@app.post("/sightings/report")
+async def report_sighting(req: SightingReportRequest, request: Request):
+    """
+    Déclaration communautaire d'observation du croissant lunaire avec contrôle scientifique automatique
+    NASA JPL DE421 (Yallop 1997 & Odeh 2004) pour filtrer les observations géométriquement impossibles.
+    """
+    _check_rate_limit(request, "sighting", max_calls=12, window_sec=60)
+    d = _parse_date(req.date)
+    off = _offset(req.utc_offset, req.lon)
+    resolved_lang = astro.resolve_lang(req.lang, req.country_code)
+    rep = await asyncio.to_thread(astro.evening_report, req.lat, req.lon, d, off, resolved_lang)
+    cresc = rep.get("crescent")
+    if cresc:
+        possible = bool(cresc.get("possible")) and cresc.get("verdict_code") != "not_visible"
+        verdict_txt = cresc.get("verdict_text") or rep.get("badge_text", "")
+        odeh_v = (cresc.get("odeh") or {}).get("v") if cresc.get("possible") else None
+    else:
+        possible = bool(rep.get("present_tonight")) and (rep.get("altitude_deg") or -10) > 0
+        verdict_txt = rep.get("badge_text", "")
+        odeh_v = None
+
+    saved = db.add_sighting(
+        reporter=req.reporter,
+        country_code=req.country_code,
+        city=req.city,
+        region=req.region,
+        lat=req.lat,
+        lon=req.lon,
+        date_iso=d.isoformat(),
+        sighting_time=req.sighting_time or (rep.get("sunset") or ""),
+        method=req.method,
+        notes=req.notes,
+        astro_verdict=verdict_txt,
+        astro_odeh_v=odeh_v,
+        scientifically_plausible=possible,
+    )
+    return {
+        "sighting": saved,
+        "scientifically_plausible": possible,
+        "astro_verdict": verdict_txt,
+        "odeh_v": odeh_v,
+    }
+
+
+@app.get("/sightings")
+async def get_sightings(
+    country_code: Optional[str] = Query(None),
+    date: Optional[str] = Query(None),
+    limit: int = Query(25, ge=1, le=100),
+):
+    """Liste des observations communautaires du croissant vérifiées scientifiquement."""
+    items = db.list_sightings(country_code=country_code, date_iso=date, limit=limit)
+    return {
+        "count": len(items),
+        "verified_count": sum(1 for x in items if x["scientifically_plausible"]),
+        "flagged_count": sum(1 for x in items if not x["scientifically_plausible"]),
+        "sightings": items,
+    }
 
 
 @app.get("/gps-locate")
@@ -1142,18 +1359,42 @@ async def gps_locate(
 
 @app.post("/moon")
 async def moon(req: MoonRequest):
-    """Rapport complet d'une soirée : présence de la Lune, croissant (Yallop/Odeh), boussole, turbulence, météo."""
+    """Rapport complet d'une soirée : présence de la Lune, croissant (Yallop/Odeh), boussole, turbulence, météo en direct."""
     d = _parse_date(req.date)
     off = _offset(req.utc_offset, req.longitude)
     resolved_lang = astro.resolve_lang(req.lang, req.country_code)
+    notif_lang = notif_i18n.country_notification_lang(req.country_code or "SN", req.lang)
     rep = await asyncio.to_thread(astro.evening_report, req.latitude, req.longitude, d, off, resolved_lang)
     async with httpx.AsyncClient() as client:
-        w = await _clouds(client, req.latitude, req.longitude, [rep["sunset_utc"]])
+        w, wx_cur = await asyncio.gather(
+            _clouds(client, req.latitude, req.longitude, [rep["sunset_utc"]]),
+            _fetch_point_weather(client, req.latitude, req.longitude),
+        )
     cloud = w.get(rep["sunset_utc"])
     rep["cloud_cover"] = cloud["total"] if cloud else None
     rep["cloud_cover_low"] = cloud["low"] if cloud else None
     rep["weather_note"] = _weather_note(cloud, lang=resolved_lang)
-    if cloud and cloud["total"] >= 80 and rep["badge_level"] in ("good", "maybe"):
+    if wx_cur:
+        wx_icon, wx_cond = notif_i18n.wmo_condition_i18n(wx_cur.get("weather_code"), lang=notif_lang)
+        rep["weather_current"] = {
+            "icon": wx_icon,
+            "condition": wx_cond,
+            "temp": wx_cur.get("temp"),
+            "feels_like": wx_cur.get("feels_like"),
+            "temp_min": wx_cur.get("temp_min"),
+            "temp_max": wx_cur.get("temp_max"),
+            "humidity": wx_cur.get("humidity"),
+            "wind_speed": wx_cur.get("wind_speed"),
+            "wind_gusts": wx_cur.get("gusts_max"),
+            "precip_prob": wx_cur.get("precip_prob"),
+            "uv_max": wx_cur.get("uv_max"),
+            "cloud_cover": wx_cur.get("cloud_cover"),
+        }
+    else:
+        rep["weather_current"] = None
+    if notif_lang not in ("fr", "en"):
+        notif_i18n.localize_evening_report(rep, notif_lang, cloud)
+    elif cloud and cloud["total"] >= 80 and rep["badge_level"] in ("good", "maybe"):
         if resolved_lang == "en":
             rep["observation_tip"] += " ⚠️ Warning: overcast sky forecast, actual sighting will be difficult."
         else:
@@ -1310,6 +1551,85 @@ async def bulletin(
 </body>
 </html>"""
     return HTMLResponse(content=doc)
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "version": app.version}
+
+
+@app.get("/privacy", response_class=HTMLResponse)
+def privacy_policy(lang: str = Query("fr")):
+    is_en = lang.lower().startswith("en")
+    title = "WeerWi — Privacy Policy" if is_en else "WeerWi — Politique de Confidentialité"
+    body = (
+        """
+        <h1>WeerWi — Privacy Policy</h1>
+        <p><strong>Effective date:</strong> December 2026</p>
+        <h2>1. Location Data (GPS)</h2>
+        <p>WeerWi uses your approximate or precise GPS coordinates solely to compute exact local lunar ephemeris (NASA JPL DE421), sunset/moonset times, country regions, and real-time weather alerts. Your coordinates are never sold or shared with advertisers.</p>
+        <h2>2. Optional User Account</h2>
+        <p>You can use WeerWi without creating an account. If you create an account (phone or email), we store only your chosen identifier, name, and notification preferences to deliver scientific alerts and certified PDF bulletins.</p>
+        <h2>3. Notifications & Third-Party Services</h2>
+        <p>Weather telemetry is fetched from Open-Meteo and geographic place names from GeoNames/Open-Meteo Geocoding. Push notifications use Firebase Cloud Messaging / APNs.</p>
+        <h2>4. Account Deletion Rights</h2>
+        <p>You can permanently delete your account and all associated subscription data at any time directly inside the WeerWi app (Profile → Delete My Account).</p>
+        """
+        if is_en
+        else """
+        <h1>WeerWi — Politique de Confidentialité</h1>
+        <p><strong>Date d’entrée en vigueur :</strong> Décembre 2026</p>
+        <h2>1. Données de localisation (GPS)</h2>
+        <p>WeerWi utilise votre position GPS uniquement pour calculer vos éphémérides lunaires locales exactes (NASA JPL DE421), les horaires du coucher du Soleil/Lune, les régions de votre pays et vos alertes météorologiques en direct. Vos coordonnées ne sont jamais revendues ni partagées à des fins publicitaires.</p>
+        <h2>2. Compte utilisateur facultatif</h2>
+        <p>Vous pouvez utiliser WeerWi sans créer de compte. Si vous créez un compte (téléphone ou e-mail), nous conservons uniquement votre identifiant, votre nom et vos préférences d’alertes pour délivrer vos notifications scientifiques et bulletins PDF.</p>
+        <h2>3. Notifications & Services tiers</h2>
+        <p>Les données météorologiques proviennent d’Open-Meteo et la géolocalisation de localités de GeoNames / Open-Meteo Geocoding. Les notifications push utilisent Firebase Cloud Messaging / APNs.</p>
+        <h2>4. Droit à la suppression du compte</h2>
+        <p>Vous pouvez supprimer définitivement votre compte et toutes vos données d’abonnement à tout moment directement dans l’application WeerWi (Profil → Supprimer mon compte).</p>
+        """
+    )
+    return HTMLResponse(
+        f"<!DOCTYPE html><html lang='{'en' if is_en else 'fr'}'><head><meta charset='utf-8'>"
+        f"<meta name='viewport' content='width=device-width,initial-scale=1'><title>{title}</title>"
+        "<style>body{font-family:'Segoe UI',Arial,sans-serif;max-width:760px;margin:32px auto;padding:0 18px;"
+        "background:#080B1E;color:#EEF1FF;line-height:1.65;}h1,h2{color:#FFD56B;}a{color:#5CE1E6;}</style>"
+        f"</head><body>{body}</body></html>"
+    )
+
+
+@app.get("/terms", response_class=HTMLResponse)
+def terms_of_service(lang: str = Query("fr")):
+    is_en = lang.lower().startswith("en")
+    title = "WeerWi — Terms of Service" if is_en else "WeerWi — Conditions d’Utilisation"
+    body = (
+        """
+        <h1>WeerWi — Terms of Service</h1>
+        <h2>1. Scientific Purpose</h2>
+        <p>WeerWi provides astronomical calculations based on NASA JPL DE421 ephemerides and international Yallop (1997) & Odeh (2004) lunar crescent visibility criteria, alongside live weather forecasts.</p>
+        <h2>2. Official Religious Announcements</h2>
+        <p>Astronomical visibility calculations are scientific decision-support tools. Official starts of Islamic months (Ramadan, Eid al-Fitr, Eid al-Adha) remain under the authority of each country's official religious committees.</p>
+        <h2>3. Community Sighting Reports</h2>
+        <p>Users submitting crescent sightings agree to provide accurate location and observation data. Reports are automatically cross-checked against astronomical physics.</p>
+        """
+        if is_en
+        else """
+        <h1>WeerWi — Conditions d’Utilisation</h1>
+        <h2>1. Vocation scientifique</h2>
+        <p>WeerWi fournit des calculs astronomiques basés sur les éphémérides NASA JPL DE421 et les critères internationaux de Yallop (1997) et d’Odeh (2004), ainsi que des prévisions météorologiques en direct.</p>
+        <h2>2. Annonces officielles des mois lunaires</h2>
+        <p>Les calculs scientifiques constituent un outil d’aide à l’observation. L’annonce officielle du début des mois lunaires (Ramadan, Korité / Aïd el-Fitr, Tabaski / Aïd el-Adha) relève des autorités et commissions nationales compétentes de chaque pays.</p>
+        <h2>3. Signalements communautaires</h2>
+        <p>Les utilisateurs déclarant une observation du croissant s’engagent à fournir des informations sincères. Chaque signalement est automatiquement confronté aux lois de la mécanique céleste.</p>
+        """
+    )
+    return HTMLResponse(
+        f"<!DOCTYPE html><html lang='{'en' if is_en else 'fr'}'><head><meta charset='utf-8'>"
+        f"<meta name='viewport' content='width=device-width,initial-scale=1'><title>{title}</title>"
+        "<style>body{font-family:'Segoe UI',Arial,sans-serif;max-width:760px;margin:32px auto;padding:0 18px;"
+        "background:#080B1E;color:#EEF1FF;line-height:1.65;}h1,h2{color:#FFD56B;}a{color:#5CE1E6;}</style>"
+        f"</head><body>{body}</body></html>"
+    )
 
 
 # Application Flutter Web servie à la racine

@@ -549,3 +549,327 @@ def t_notif(lang: str, key: str, **kwargs) -> str:
         return tpl.format(**kwargs)
     except Exception:
         return tpl
+
+
+# ─────────────────────────── Traduction des diagnostics scientifiques longs (13 langues) ───────────────────────────
+
+_DIAG_T: dict[str, dict[str, str]] = {
+    "ar": {
+        "turb_low": "منخفضة (أفق صافٍ)",
+        "turb_mod": "متوسطة",
+        "turb_high": "مرتفعة (انكسار جوي)",
+        "turb_note_low": "ارتفاع القمر يسمح برصد مستقر ومريح فوق الأفق الغربي.",
+        "turb_note_high": "قرب القمر من الأفق يسبب اضطراباً جوياً؛ يُنصح بموقع مرتفع وأفق مفتوح تماماً.",
+        "wx_clear": "سماء صافية عند الغروب ({c}% غيوم) — ظروف ممتازة للرصد.",
+        "wx_part": "غائم جزئياً عند الغروب ({c}%) — الأفق الغربي قابل للرصد غالباً.",
+        "wx_cloudy": "سماء غائمة عند الغروب ({c}%) — قد تعيق الغيوم الرؤية.",
+        "wx_overcast": "سماء ملبدة بالغيوم عند الغروب ({c}%) — الرصد المباشر صعب جداً.",
+        "tip_naked": "ظروف فلكية ممتازة! الهلال قابل للرؤية بالعين المجردة بعد غروب الشمس مباشرة باتجاه الأفق الغربي.",
+        "tip_maybe": "الهلال دقيق وقريب من الأفق؛ يُنصح باستخدام المنظار أولاً لتحديد موقعه ثم محاولة رؤيته بالعين المجردة.",
+        "tip_optical": "الهلال رقيق جداً ولا يمكن رصده إلا باستخدام التلسكوب أو المنظار الفلكي.",
+        "tip_bad": "الهلال غير مرئي الليلة فلكياً (غروب القمر مبكر جداً أو استطالة غير كافية).",
+        "tip_present": "القمر حاضر ومضيء في سماء الليل بنسبة إضاءة {illum}%.",
+        "rule_imp_title": "استحالة رؤية الهلال في كامل البلد ({country})",
+        "rule_imp_text": "أفضل نقطة جغرافية هي {sen} ({reg}). وحتى في هذه النقطة المثلى، الهلال غير مرئي فلكياً، مما يعني استحالة رؤيته رياضياً في أي منطقة أو مدينة أو قرية أخرى الليلة.",
+        "rule_all_title": "الهلال مرئي بالعين المجردة في جميع المناطق ({country})",
+        "rule_all_text": "الهلال مرئي بالعين المجردة في جميع النقاط المحللة ({total} نقطة، من {sen} إلى {worst}) بشرط صفاء السماء.",
+        "rule_var_title": "تفاوت إمكانية الرؤية حسب المناطق ({country})",
+        "rule_var_text": "أفضل نقطة رصد وطنية هي {sen} ({reg}) بمعيار عودة V={v}. النتيجة: {ne} بالعين المجردة، {nep} ممكن بالمنظار، {opt} بالتلسكوب فقط، {nv} غير مرئي.",
+    },
+    "es": {
+        "turb_low": "Baja (horizonte estable)",
+        "turb_mod": "Moderada",
+        "turb_high": "Alta (refracción atmosférica)",
+        "turb_note_low": "La altura lunar permite una observación nítida y estable sobre el horizonte oeste.",
+        "turb_note_high": "La baja altura cerca del horizonte aumenta la turbulencia; elija un lugar elevado y despejado.",
+        "wx_clear": "Cielo despejado al atardecer ({c}% nubes): condiciones excelentes.",
+        "wx_part": "Parcialmente nublado al atardecer ({c}%): horizonte oeste probablemente utilizable.",
+        "wx_cloudy": "Cielo nublado al atardecer ({c}%): la observación puede verse dificultada.",
+        "wx_overcast": "Cielo cubierto al atardecer ({c}%): observación visual muy comprometida.",
+        "tip_naked": "¡Excelentes condiciones! El creciente es visible a simple vista tras el atardecer hacia el oeste.",
+        "tip_maybe": "El creciente es fino; use binoculares para localizarlo antes de observarlo a simple vista.",
+        "tip_optical": "Creciente muy fino: visible únicamente con telescopio o binoculares astronómicos.",
+        "tip_bad": "Creciente astronómicamente imposible esta noche (puesta lunar demasiado temprana o elongación insuficiente).",
+        "tip_present": "La Luna es visible en el cielo nocturno con un {illum}% de iluminación.",
+        "rule_imp_title": "IMPOSIBLE VER EL CRECIENTE EN TODO EL PAÍS ({country})",
+        "rule_imp_text": "El punto más favorable es {sen} ({reg}). Incluso allí, el creciente es invisible; por mecánica celeste, es imposible verlo en cualquier otra región o pueblo esta noche.",
+        "rule_all_title": "VISIBLE A SIMPLE VISTA EN TODAS LAS REGIONES ({country})",
+        "rule_all_text": "El creciente es visible a simple vista en las {total} localidades analizadas (de {sen} a {worst}), con cielo despejado.",
+        "rule_var_title": "VISIBILIDAD DIFERENCIADA POR REGIONES ({country})",
+        "rule_var_text": "Punto centinela más favorable: {sen} ({reg}), Odeh V={v}. Resumen: {ne} a simple vista, {nep} con binoculares, {opt} solo óptica, {nv} no visible.",
+    },
+    "pt": {
+        "turb_low": "Baixa (horizonte estável)",
+        "turb_mod": "Moderada",
+        "turb_high": "Alta (refração atmosférica)",
+        "turb_note_low": "A altitude lunar oferece observação nítida e estável no horizonte oeste.",
+        "turb_note_high": "Próximo ao horizonte a turbulência é maior; prefira um local alto e aberto.",
+        "wx_clear": "Céu limpo ao pôr do sol ({c}% nuvens): condições excelentes.",
+        "wx_part": "Parcialmente nublado ao pôr do sol ({c}%): horizonte oeste provavelmente visível.",
+        "wx_cloudy": "Nublado ao pôr do sol ({c}%): a observação pode ser prejudicada.",
+        "wx_overcast": "Céu encoberto ao pôr do sol ({c}%): observação visual comprometida.",
+        "tip_naked": "Ótimas condições! O crescente é visível a olho nu logo após o pôr do sol no horizonte oeste.",
+        "tip_maybe": "Crescente fino; use binóculos primeiro para localizá-lo antes de tentar a olho nu.",
+        "tip_optical": "Crescente muito fino: visível apenas com telescópio ou binóculos.",
+        "tip_bad": "Crescente astronomicamente impossível esta noite.",
+        "tip_present": "A Lua está visível no céu noturno com {illum}% de iluminação.",
+        "rule_imp_title": "IMPOSSÍVEL VER EM TODO O PAÍS ({country})",
+        "rule_imp_text": "O ponto mais favorável é {sen} ({reg}). Mesmo lá o crescente é invisível; matematicamente impossível ver em qualquer outra região ou vila hoje.",
+        "rule_all_title": "VISÍVEL A OLHO NU EM TODAS AS REGIÕES ({country})",
+        "rule_all_text": "O crescente é visível a olho nu em todas as {total} localidades analisadas (de {sen} a {worst}), com céu limpo.",
+        "rule_var_title": "VISIBILIDADE VARIÁVEL POR REGIÃO ({country})",
+        "rule_var_text": "Ponto sentinela: {sen} ({reg}), Odeh V={v}. Resumo: {ne} a olho nu, {nep} com binóculos, {opt} só instrumentos, {nv} não visível.",
+    },
+    "de": {
+        "turb_low": "Gering (klarer Horizont)",
+        "turb_mod": "Mäßig",
+        "turb_high": "Hoch (Horizontturbulenz)",
+        "turb_note_low": "Die Mondhöhe ermöglicht eine klare, stabile Beobachtung am Westhorizont.",
+        "turb_note_high": "Nahe am Horizont ist die Luftunruhe erhöht; wählen Sie einen freien, erhöhten Standort.",
+        "wx_clear": "Klarer Himmel bei Sonnenuntergang ({c}% Wolken) — optimale Bedingungen.",
+        "wx_part": "Teilweise bewölkt bei Sonnenuntergang ({c}%) — Westhorizont meist nutzbar.",
+        "wx_cloudy": "Bewölkt bei Sonnenuntergang ({c}%) — Sicht möglicherweise eingeschränkt.",
+        "wx_overcast": "Bedeckter Himmel bei Sonnenuntergang ({c}%) — Sichtung stark erschwert.",
+        "tip_naked": "Hervorragende Bedingungen! Die Mondsichel ist nach Sonnenuntergang mit bloßem Auge sichtbar.",
+        "tip_maybe": "Schmale Sichel: Fernglas zum Auffinden empfohlen, danach mit bloßem Auge möglich.",
+        "tip_optical": "Sehr dünne Sichel: nur mit Fernglas oder Teleskop sichtbar.",
+        "tip_bad": "Mondsichel heute astronomisch nicht sichtbar.",
+        "tip_present": "Der Mond ist heute Nacht mit {illum}% Beleuchtung am Himmel sichtbar.",
+        "rule_imp_title": "LANDESWEIT NICHT SICHTBAR ({country})",
+        "rule_imp_text": "Selbst am günstigsten Punkt {sen} ({reg}) ist die Sichel unsichtbar — daher heute landesweit unmöglich.",
+        "rule_all_title": "IN ALLEN REGIONEN MIT BLOSSEM AUGE SICHTBAR ({country})",
+        "rule_all_text": "Die Mondsichel ist an allen {total} berechneten Orten ({sen} bis {worst}) bei klarem Himmel sichtbar.",
+        "rule_var_title": "REGIONALE SICHTBARKEITSUNTERSCHIEDE ({country})",
+        "rule_var_text": "Günstigster Punkt: {sen} ({reg}), Odeh V={v}. Ergebnis: {ne} bloßes Auge, {nep} Fernglas, {opt} nur Optik, {nv} unsichtbar.",
+    },
+    "it": {
+        "turb_low": "Bassa (orizzonte limpido)",
+        "turb_mod": "Moderata",
+        "turb_high": "Alta (turbolenza atmosferica)",
+        "turb_note_low": "L'altezza lunare consente un'osservazione stabile sull'orizzonte ovest.",
+        "turb_note_high": "Vicino all'orizzonte la turbolenza aumenta; scegliere un punto elevato e libero.",
+        "wx_clear": "Cielo sereno al tramonto ({c}% nuvole): condizioni ottimali.",
+        "wx_part": "Parzialmente nuvoloso al tramonto ({c}%): orizzonte ovest probabilmente visibile.",
+        "wx_cloudy": "Nuvoloso al tramonto ({c}%): osservazione potenzialmente ostacolata.",
+        "wx_overcast": "Cielo coperto al tramonto ({c}%): osservazione visiva compromessa.",
+        "tip_naked": "Condizioni eccellenti! La falce è visibile a occhio nudo dopo il tramonto verso ovest.",
+        "tip_maybe": "Falce sottile: consigliato il binocolo per individuarla prima dell'occhio nudo.",
+        "tip_optical": "Falce molto sottile: visibile solo con telescopio o binocolo.",
+        "tip_bad": "Falce astronomicamente invisibile questa sera.",
+        "tip_present": "La Luna è visibile nel cielo notturno con il {illum}% di illuminazione.",
+        "rule_imp_title": "IMPOSSIBILE VEDERLA IN TUTTO IL PAESE ({country})",
+        "rule_imp_text": "Anche nel punto più favorevole {sen} ({reg}) la falce è invisibile: impossibile osservarla altrove stasera.",
+        "rule_all_title": "VISIBILE A OCCHIO NUDO IN TUTTE LE REGIONI ({country})",
+        "rule_all_text": "Visibile a occhio nudo in tutte le {total} località analizzate (da {sen} a {worst}), con cielo sereno.",
+        "rule_var_title": "VISIBILITÀ DIFFERENZIATA PER REGIONE ({country})",
+        "rule_var_text": "Punto migliore: {sen} ({reg}), Odeh V={v}. Riepilogo: {ne} a occhio nudo, {nep} con binocolo, {opt} solo ottica, {nv} invisibile.",
+    },
+    "tr": {
+        "turb_low": "Düşük (açık ufuk)",
+        "turb_mod": "Orta",
+        "turb_high": "Yüksek (atmosferik kırılma)",
+        "turb_note_low": "Ay yüksekliği batı ufkunda net ve kararlı gözlem sağlar.",
+        "turb_note_high": "Ufka yakınlık nedeniyle türbülans yüksektir; yüksek ve açık bir nokta seçin.",
+        "wx_clear": "Gün batımında açık gökyüzü (%{c} bulut) — gözlem için mükemmel.",
+        "wx_part": "Gün batımında parçalı bulutlu (%{c}) — batı ufku büyük olasılıkla uygun.",
+        "wx_cloudy": "Gün batımında bulutlu (%{c}) — gözlem zorlaşabilir.",
+        "wx_overcast": "Gün batımında kapalı gökyüzü (%{c}) — gözlem çok zor.",
+        "tip_naked": "Mükemmel koşullar! Hilal gün batımından hemen sonra batı ufkunda çıplak gözle görülebilir.",
+        "tip_maybe": "İnce hilal; çıplak gözden önce dürbünle yerini tespit etmeniz önerilir.",
+        "tip_optical": "Çok ince hilal: yalnızca teleskop veya dürbünle görülebilir.",
+        "tip_bad": "Bu akşam hilal astronomik olarak görülemez.",
+        "tip_present": "Ay bu gece gökyüzünde %{illum} aydınlanma ile görünür durumda.",
+        "rule_imp_title": "ÜLKE GENELİNDE GÖRÜLEMEZ ({country})",
+        "rule_imp_text": "En uygun nokta olan {sen} ({reg}) bölgesinde bile hilal görünmez; bu akşam diğer bölgelerde görülmesi imkansızdır.",
+        "rule_all_title": "TÜM BÖLGELERDE ÇIPLAK GÖZLE GÖRÜLEBİLİR ({country})",
+        "rule_all_text": "Açık havada analiz edilen {total} noktanın tamamında ({sen} – {worst}) çıplak gözle görülebilir.",
+        "rule_var_title": "BÖLGELERE GÖRE DEĞİŞKEN GÖRÜNÜRLÜK ({country})",
+        "rule_var_text": "En iyi nokta: {sen} ({reg}), Odeh V={v}. Özet: {ne} çıplak göz, {nep} dürbünle olası, {opt} sadece optik, {nv} görünmez.",
+    },
+    "id": {
+        "turb_low": "Rendah (ufuk jernih)",
+        "turb_mod": "Sedang",
+        "turb_high": "Tinggi (refraksi atmosfer)",
+        "turb_note_low": "Ketinggian bulan memungkinkan pengamatan yang stabil di ufuk barat.",
+        "turb_note_high": "Posisi rendah dekat ufuk meningkatkan turbulensi; pilih tempat tinggi dengan ufuk terbuka.",
+        "wx_clear": "Langit cerah saat Maghrib (awan {c}%) — kondisi sangat ideal.",
+        "wx_part": "Cerah berawan saat Maghrib (awan {c}%) — ufuk barat kemungkinan masih terlihat.",
+        "wx_cloudy": "Berawan saat Maghrib (awan {c}%) — pengamatan mungkin terganggu.",
+        "wx_overcast": "Mendung tebal saat Maghrib (awan {c}%) — rukyatul hilal sangat sulit.",
+        "tip_naked": "Kondisi sangat baik! Hilal dapat dilihat dengan mata telanjang setelah Maghrib di ufuk barat.",
+        "tip_maybe": "Hilal cukup tipis; disarankan memakai teropong dulu untuk menemukannya sebelum mata telanjang.",
+        "tip_optical": "Hilal sangat tipis: hanya dapat diamati dengan teleskop atau binokuler.",
+        "tip_bad": "Hilal secara astronomis tidak mungkin terlihat malam ini.",
+        "tip_present": "Bulan tampak di langit malam dengan iluminasi {illum}%.",
+        "rule_imp_title": "TIDAK MUNGKIN TERLIHAT DI SELURUH NEGERI ({country})",
+        "rule_imp_text": "Bahkan di titik terbaik {sen} ({reg}), hilal tidak terlihat secara astronomis; mustahil terlihat di wilayah lain malam ini.",
+        "rule_all_title": "TERLIHAT MATA TELANJANG DI SEMUA WILAYAH ({country})",
+        "rule_all_text": "Hilal terlihat mata telanjang di seluruh {total} lokasi yang dianalisis ({sen} hingga {worst}) jika langit cerah.",
+        "rule_var_title": "VISIBILITAS BERBEDA ANTAR WILAYAH ({country})",
+        "rule_var_text": "Titik terbaik: {sen} ({reg}), Odeh V={v}. Ringkasan: {ne} mata telanjang, {nep} teropong, {opt} optik saja, {nv} tidak terlihat.",
+    },
+    "ru": {
+        "turb_low": "Низкая (чистый горизонт)",
+        "turb_mod": "Умеренная",
+        "turb_high": "Высокая (атмосферная рефракция)",
+        "turb_note_low": "Высота Луны обеспечивает стабильное наблюдение над западным горизонтом.",
+        "turb_note_high": "Низкое положение у горизонта усиливает турбулентность; выберите открытую возвышенность.",
+        "wx_clear": "Ясное небо на закате ({c}% облаков) — отличные условия.",
+        "wx_part": "Переменная облачность на закате ({c}%) — западный горизонт вероятен.",
+        "wx_cloudy": "Облачно на закате ({c}%) — наблюдение может быть затруднено.",
+        "wx_overcast": "Сплошная облачность на закате ({c}%) — наблюдение крайне затруднено.",
+        "tip_naked": "Отличные условия! Серп виден невооружённым глазом сразу после заката на западе.",
+        "tip_maybe": "Тонкий серп: сначала найдите его в бинокль, затем попробуйте невооружённым глазом.",
+        "tip_optical": "Очень тонкий серп: виден только в телескоп или бинокль.",
+        "tip_bad": "Сегодня серп астрономически не виден.",
+        "tip_present": "Луна видна в ночном небе (освещённость {illum}%).",
+        "rule_imp_title": "НЕВОЗМОЖНО УВИДЕТЬ ПО ВСЕЙ СТРАНЕ ({country})",
+        "rule_imp_text": "Даже в лучшей точке {sen} ({reg}) серп невидим — сегодня наблюдение невозможно ни в одном регионе.",
+        "rule_all_title": "ВИДЕН НЕВООРУЖЁННЫМ ГЛАЗОМ ВО ВСЕХ РЕГИОНАХ ({country})",
+        "rule_all_text": "Серп виден во всех {total} проанализированных точках (от {sen} до {worst}) при ясном небе.",
+        "rule_var_title": "РАЗЛИЧНАЯ ВИДИМОСТЬ ПО РЕГИОНАМ ({country})",
+        "rule_var_text": "Лучшая точка: {sen} ({reg}), Odeh V={v}. Итог: {ne} глазом, {nep} бинокль, {opt} оптика, {nv} не виден.",
+    },
+    "zh": {
+        "turb_low": "低（地平线清晰）",
+        "turb_mod": "中等",
+        "turb_high": "高（大气折射明显）",
+        "turb_note_low": "月亮高度适中，西方地平线观测条件稳定。",
+        "turb_note_high": "靠近地平线大气扰动较强，建议选择地势高且无遮挡处观测。",
+        "wx_clear": "日落时晴朗（云量 {c}%）— 观测条件极佳。",
+        "wx_part": "日落时多云（云量 {c}%）— 西方地平线大概率可观测。",
+        "wx_cloudy": "日落时阴云较多（云量 {c}%）— 观测可能受阻。",
+        "wx_overcast": "日落时阴天（云量 {c}%）— 难以直接观测。",
+        "tip_naked": "极佳条件！日落后朝西方地平线可直接肉眼观测到新月。",
+        "tip_maybe": "新月较细，建议先用双筒望远镜定位后再尝试肉眼观测。",
+        "tip_optical": "新月极细，仅可通过望远镜或光学仪器观测。",
+        "tip_bad": "今晚从天文学角度无法观测到新月。",
+        "tip_present": "今晚天空可见月亮，照亮比例 {illum}%。",
+        "rule_imp_title": "全国均无法观测到新月（{country}）",
+        "rule_imp_text": "即使在最有利观测点 {sen}（{reg}）也无法观测，依据天体力学全国其余地区今晚均不可能看见。",
+        "rule_all_title": "全国所有地区肉眼可见（{country}）",
+        "rule_all_text": "在晴朗天气下，全部 {total} 个测算点（从 {sen} 至 {worst}）均肉眼可见新月。",
+        "rule_var_title": "各地区可见度存在差异（{country}）",
+        "rule_var_text": "最佳观测点：{sen}（{reg}），Odeh V={v}。汇总：{ne} 肉眼可见，{nep} 望远镜辅助，{opt} 仅光学仪器，{nv} 不可见。",
+    },
+    "ja": {
+        "turb_low": "低い（視界良好）",
+        "turb_mod": "中程度",
+        "turb_high": "高い（大気屈折あり）",
+        "turb_note_low": "月の高度が十分あり、西の地平線で安定した観測が可能です。",
+        "turb_note_high": "地平線に近いため大気の揺らぎが強くなります。開けた高台での観測を推奨します。",
+        "wx_clear": "日没時は快晴（雲量 {c}%）— 観測に最適な条件です。",
+        "wx_part": "日没時は晴れ時々曇り（雲量 {c}%）— 西の空は観測できる見込みです。",
+        "wx_cloudy": "日没時は曇り（雲量 {c}%）— 雲が観測を妨げる可能性があります。",
+        "wx_overcast": "日没時は厚い雲（雲量 {c}%）— 肉眼観測は困難です。",
+        "tip_naked": "絶好の条件です！日没直後に西の空で三日月を肉眼で観測できます。",
+        "tip_maybe": "細い三日月です。まず双眼鏡で位置を確認してから肉眼で探すことをおすすめします。",
+        "tip_optical": "非常に細い新月のため、望遠鏡または双眼鏡でのみ観測可能です。",
+        "tip_bad": "今夜は天文学的に新月の観測はできません。",
+        "tip_present": "今夜の夜空に月が見えます（輝面比 {illum}%）。",
+        "rule_imp_title": "国内全域で観測不可（{country}）",
+        "rule_imp_text": "最良地点の{sen}（{reg}）でも観測不可能なため、今夜は国内のどの地域でも見ることができません。",
+        "rule_all_title": "全地域で肉眼観測可能（{country}）",
+        "rule_all_text": "晴天であれば解析した全{total}地点（{sen}〜{worst}）で肉眼観測が可能です。",
+        "rule_var_title": "地域により観測条件が異なります（{country}）",
+        "rule_var_text": "最良観測点：{sen}（{reg}）、Odeh V={v}。内訳：肉眼{ne}、双眼鏡推奨{nep}、望遠鏡のみ{opt}、不可{nv}。",
+    },
+    "ko": {
+        "turb_low": "낮음 (맑은 지평선)",
+        "turb_mod": "보통",
+        "turb_high": "높음 (대기 굴절 주의)",
+        "turb_note_low": "달의 고도가 충분하여 서쪽 지평선에서 안정적인 관측이 가능합니다.",
+        "turb_note_high": "지평선에 가까워 대기 흔들림이 큽니다. 시야가 트인 높은 곳을 권장합니다.",
+        "wx_clear": "일몰 시 맑음 (구름 {c}%) — 관측에 매우 좋은 조건입니다.",
+        "wx_part": "일몰 시 구름 조금 (구름 {c}%) — 서쪽 지평선 관측 가능성이 높습니다.",
+        "wx_cloudy": "일몰 시 흐림 (구름 {c}%) — 관측에 방해가 될 수 있습니다.",
+        "wx_overcast": "일몰 시 매우 흐림 (구름 {c}%) — 육안 관측이 어렵습니다.",
+        "tip_naked": "매우 좋은 조건입니다! 일몰 직후 서쪽 지평선에서 육안으로 초승달을 볼 수 있습니다.",
+        "tip_maybe": "가느다란 초승달입니다. 쌍안경으로 먼저 위치를 찾은 뒤 육안 관측을 권장합니다.",
+        "tip_optical": "매우 얇은 초승달로 망원경이나 쌍안경으로만 관측할 수 있습니다.",
+        "tip_bad": "오늘 밤은 천문학적으로 초승달 관측이 불가능합니다.",
+        "tip_present": "오늘 밤 하늘에 달이 떠 있습니다 (밝기 {illum}%).",
+        "rule_imp_title": "전국 관측 불가 ({country})",
+        "rule_imp_text": "최적 지점인 {sen}({reg})에서도 관측이 불가하므로 오늘 밤 다른 지역에서도 볼 수 없습니다.",
+        "rule_all_title": "전 지역 육안 관측 가능 ({country})",
+        "rule_all_text": "맑은 날씨 기준 분석된 전체 {total}개 지점({sen}~{worst})에서 육안 관측이 가능합니다.",
+        "rule_var_title": "지역별 관측 가능 여부 상이 ({country})",
+        "rule_var_text": "최적 지점: {sen}({reg}), Odeh V={v}. 요약: 육안 {ne}, 쌍안경 {nep}, 광학 전용 {opt}, 불가 {nv}.",
+    },
+}
+
+
+def localize_evening_report(rep: dict, lang: str, cloud: dict | None = None) -> dict:
+    """Traduit les longs paragraphes du diagnostic du soir dans les 11 langues additionnelles (AR, ES, PT, DE, IT, TR, ID, RU, ZH, JA, KO)."""
+    if lang in ("fr", "en") or lang not in _DIAG_T:
+        return rep
+    t = _DIAG_T[lang]
+    alt = rep.get("altitude_deg") or 0
+    if alt >= 12:
+        rep["turbulence_level"] = t["turb_low"]
+        rep["turbulence_note"] = t["turb_note_low"]
+    elif alt >= 5:
+        rep["turbulence_level"] = t["turb_mod"]
+        rep["turbulence_note"] = t["turb_note_low"]
+    else:
+        rep["turbulence_level"] = t["turb_high"]
+        rep["turbulence_note"] = t["turb_note_high"]
+
+    if cloud is not None:
+        c = float(cloud.get("total", 0))
+        if c < 20:
+            rep["weather_note"] = t["wx_clear"].format(c=f"{c:.0f}")
+        elif c < 50:
+            rep["weather_note"] = t["wx_part"].format(c=f"{c:.0f}")
+        elif c < 80:
+            rep["weather_note"] = t["wx_cloudy"].format(c=f"{c:.0f}")
+        else:
+            rep["weather_note"] = t["wx_overcast"].format(c=f"{c:.0f}")
+
+    cresc = rep.get("crescent")
+    if cresc:
+        vc = cresc.get("verdict_code")
+        if vc == "naked_eye":
+            rep["observation_tip"] = t["tip_naked"]
+        elif vc == "naked_eye_possible":
+            rep["observation_tip"] = t["tip_maybe"]
+        elif vc == "optical_only":
+            rep["observation_tip"] = t["tip_optical"]
+        else:
+            rep["observation_tip"] = t["tip_bad"]
+    elif rep.get("present_tonight"):
+        rep["observation_tip"] = t["tip_present"].format(illum=rep.get("illumination", 0))
+    else:
+        rep["observation_tip"] = t["tip_bad"]
+    return rep
+
+
+def localize_regions_rule(res: dict, lang: str) -> dict:
+    """Traduit la Règle d'Or astronomique régionale dans les 11 langues additionnelles."""
+    if lang in ("fr", "en") or lang not in _DIAG_T:
+        return res
+    t = _DIAG_T[lang]
+    sen = res.get("sentinel") or {}
+    counts = res.get("counts") or {}
+    cname = res.get("country_name") or ""
+    regs = res.get("regions") or []
+    worst_name = regs[-1].get("best_locality", "") if regs else sen.get("name", "")
+    rl = res.get("rule_level")
+    if rl == "bad":
+        res["rule_title"] = t["rule_imp_title"].format(country=cname)
+        res["rule_text"] = t["rule_imp_text"].format(sen=sen.get("name", ""), reg=sen.get("region", ""))
+    elif counts.get("naked_eye", 0) == counts.get("total", -1) and counts.get("total", 0) > 0:
+        res["rule_title"] = t["rule_all_title"].format(country=cname)
+        res["rule_text"] = t["rule_all_text"].format(total=counts.get("total", 0), sen=sen.get("name", ""), worst=worst_name)
+    else:
+        res["rule_title"] = t["rule_var_title"].format(country=cname)
+        res["rule_text"] = t["rule_var_text"].format(
+            sen=sen.get("name", ""),
+            reg=sen.get("region", ""),
+            v=sen.get("odeh_v") if sen.get("odeh_v") is not None else "—",
+            ne=counts.get("naked_eye", 0),
+            nep=counts.get("naked_eye_possible", 0),
+            opt=counts.get("optical_only", 0),
+            nv=counts.get("not_visible", 0),
+        )
+    return res

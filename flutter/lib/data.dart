@@ -2,8 +2,86 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'i18n.dart';
+
+/// URL HTTPS de production configurable au build :
+///   flutter build appbundle --dart-define=API_BASE_URL=https://weerwi-api.onrender.com
+const String kProdApiBaseUrl = String.fromEnvironment(
+  'API_BASE_URL',
+  defaultValue: 'https://weerwi-api.onrender.com',
+);
+
+/// Cache local persistant (session utilisateur + mode hors-ligne pour les calculs astronomiques)
+class LocalCache {
+  static Future<void> putJson(String key, Map<String, dynamic> data) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('cache_$key', jsonEncode(data));
+    } catch (_) {}
+  }
+
+  static Future<Map<String, dynamic>?> getJson(String key) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString('cache_$key');
+      if (raw == null || raw.isEmpty) return null;
+      return jsonDecode(raw) as Map<String, dynamic>;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> saveSession({
+    required String identity,
+    required String fullName,
+    required bool isGuest,
+    required City city,
+    required String lang,
+  }) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        'weerwi_session',
+        jsonEncode({
+          'identity': identity,
+          'full_name': fullName,
+          'is_guest': isGuest,
+          'lang': lang,
+          'city': {
+            'name': city.name,
+            'country': city.country,
+            'flag': city.flag,
+            'lat': city.lat,
+            'lon': city.lon,
+            'tz': city.tz,
+            'country_code': city.countryCode,
+            'region': city.region,
+          },
+        }),
+      );
+    } catch (_) {}
+  }
+
+  static Future<Map<String, dynamic>?> loadSession() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString('weerwi_session');
+      if (raw == null || raw.isEmpty) return null;
+      return jsonDecode(raw) as Map<String, dynamic>;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> clearSession() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('weerwi_session');
+    } catch (_) {}
+  }
+}
 
 class DialCountry {
   final String code; // ex: SN, FR, US, SA, AU
@@ -203,7 +281,7 @@ double? toD(dynamic v) => (v as num?)?.toDouble();
 
 class Api {
   static Uri buildUri(String path, [Map<String, String>? q]) {
-    final base = kIsWeb ? Uri.base : Uri.parse('http://localhost:8000/');
+    final base = kIsWeb ? Uri.base : Uri.parse(kProdApiBaseUrl);
     return base.replace(path: path, queryParameters: q);
   }
 
@@ -517,4 +595,106 @@ class Api {
       'lang': lang,
     }).toString();
   }
+
+  static Future<Map<String, dynamic>> loginAccount({
+    required String contact,
+    required String password,
+    String firstName = '',
+    String lastName = '',
+    String channel = 'sms',
+    String countryCode = 'SN',
+  }) async {
+    final r = await http
+        .post(
+          buildUri('/auth/login'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'contact': contact,
+            'password': password,
+            'first_name': firstName,
+            'last_name': lastName,
+            'channel': channel,
+            'country_code': countryCode,
+          }),
+        )
+        .timeout(const Duration(seconds: 20));
+    return _decode(r);
+  }
+
+  static Future<Map<String, dynamic>> deleteAccount(String contact) async {
+    final r = await http
+        .delete(
+          buildUri('/auth/account'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({'contact': contact}),
+        )
+        .timeout(const Duration(seconds: 20));
+    return _decode(r);
+  }
+
+  static Future<Map<String, dynamic>> registerFcmToken({
+    required String subscriberId,
+    required String fcmToken,
+    required String platform,
+    required City city,
+    required String lang,
+  }) async {
+    final r = await http
+        .post(
+          buildUri('/notifications/register-token'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'subscriber_id': subscriberId,
+            'fcm_token': fcmToken,
+            'platform': platform,
+            'country_code': city.countryCode,
+            'lang': lang,
+            'lat': city.lat,
+            'lon': city.lon,
+            'city': city.name,
+          }),
+        )
+        .timeout(const Duration(seconds: 20));
+    return _decode(r);
+  }
+
+  static Future<Map<String, dynamic>> reportSighting({
+    required String reporter,
+    required City city,
+    required DateTime date,
+    required String method,
+    required String notes,
+    required String lang,
+  }) async {
+    final r = await http
+        .post(
+          buildUri('/sightings/report'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'reporter': reporter,
+            'country_code': city.countryCode,
+            'city': city.name,
+            'region': city.region,
+            'lat': city.lat,
+            'lon': city.lon,
+            'date': isoDate(date),
+            'utc_offset': city.tz,
+            'method': method,
+            'notes': notes,
+            'lang': lang,
+          }),
+        )
+        .timeout(const Duration(seconds: 25));
+    return _decode(r);
+  }
+
+  static Future<Map<String, dynamic>> sightings({String? countryCode, int limit = 20}) async {
+    final q = <String, String>{'limit': '$limit'};
+    if (countryCode != null && countryCode.isNotEmpty) q['country_code'] = countryCode;
+    final r = await http.get(buildUri('/sightings', q)).timeout(const Duration(seconds: 20));
+    return _decode(r);
+  }
+
+  static String privacyUrl(String lang) => buildUri('/privacy', {'lang': lang == 'fr' ? 'fr' : 'en'}).toString();
+  static String termsUrl(String lang) => buildUri('/terms', {'lang': lang == 'fr' ? 'fr' : 'en'}).toString();
 }

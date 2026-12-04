@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: weerwi-api
+    runtime: docker
+    dockerfilePath: ./app/Dockerfile
+    dockerContext: ./app
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: WEERWI_DB_PATH
+        value: /data/weerwi.db
+      - key: WEERWI_CORS_ORIGINS
+        value: https://weerwi.app,https://www.weerwi.app
+    disk:
+      name: weerwi-data
+      mountPath: /data
+      sizeGB: 1

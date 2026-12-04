@@ -7,7 +7,15 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Weerwi</string>
+	<string>WeerWi</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>WeerWi uses your GPS location to compute exact lunar crescent visibility, sunset/moonset times, and country weather alerts for your locality.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>WeerWi uses your location to deliver automatic sunset observation reminders and local weather alerts.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>remote-notification</string>
+	</array>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>

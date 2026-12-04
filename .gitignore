@@ -12,3 +12,6 @@ flutter/build/
 flutter/.flutter-plugins
 flutter/.flutter-plugins-dependencies
 flutter/.packages
+
+app/weerwi.db
+app/.pytest_cache/

@@ -4,3 +4,5 @@ skyfield
 httpx
 pydantic
 certifi
+tzdata
+pytest
