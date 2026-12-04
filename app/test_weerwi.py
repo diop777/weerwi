@@ -139,3 +139,30 @@ def test_native_language_weather_alerts_detection():
         r = client.get(f"/weather/alerts?country_code={cc}&city=Test&lat=14.69&lon=-17.44")
         assert r.status_code == 200
         assert r.json()["lang"] == expected_lang
+
+
+def test_prayer_times_qibla_world_map_and_city_localization():
+    r = client.post("/moon", json={
+        "latitude": 14.6937,
+        "longitude": -17.4441,
+        "date": "2027-02-07",
+        "utc_offset": 0,
+        "lang": "fr",
+        "country_code": "SN",
+    })
+    assert r.status_code == 200
+    d = r.json()
+    for k in ("fajr", "sunrise", "dhuhr", "asr", "maghrib", "isha"):
+        assert d["prayers"][k] and ":" in d["prayers"][k]
+    # Qibla depuis Dakar vers La Mecque : ~74° ENE, ~6050 km
+    assert 68.0 <= d["qibla"]["bearing_deg"] <= 80.0
+    assert 5800 <= d["qibla"]["distance_km"] <= 6300
+
+    # Carte mondiale Odeh : >= 190 points pays
+    w = client.get("/world-top5?hijri_month=9&day_offset=1&lang=fr").json()
+    assert len(w["map_points"]) >= 190
+    assert all(p["zone"] in ("A", "B", "C", "D") for p in w["map_points"])
+
+    # Nettoyage des noms de villes hors français (La Mecque -> Makkah)
+    sa = client.get("/gps-locate?country_code=SA&lang=en").json()
+    assert sa["name"] == "Makkah"

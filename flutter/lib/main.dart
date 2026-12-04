@@ -226,6 +226,10 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   final TextEditingController _sightingNoteCtrl = TextEditingController();
   String _sightingMethod = 'naked_eye';
   String _legalMode = 'privacy';
+  bool _nightVisionMode = false;
+  bool _switchingCountryFromProfile = false;
+  DateTime _nowUtc = DateTime.now().toUtc();
+  Timer? _clockTimer;
 
   @override
   void initState() {
@@ -235,6 +239,11 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     _pulse = AnimationController(vsync: this, duration: const Duration(milliseconds: 1800))
       ..repeat(reverse: true);
     _marqueeCtrl = AnimationController(vsync: this, duration: const Duration(seconds: 16))..repeat();
+    _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted && _stage == _AppStage.ready && (_tab == 0 || _tab == 2)) {
+        setState(() => _nowUtc = DateTime.now().toUtc());
+      }
+    });
     _loadWorldCountries();
     _initNativeSensorsAndPush();
     _restoreSavedSession();
@@ -317,6 +326,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     _regionFilterCtrl.dispose();
     _sightingNoteCtrl.dispose();
     _compassSub?.cancel();
+    _clockTimer?.cancel();
     _searchDebounce?.cancel();
     _mainScrollCtrl.dispose();
     _float.dispose();
@@ -1113,38 +1123,50 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     final screenW = MediaQuery.of(context).size.width;
     final showPhoneFrame = _phoneMode && screenW > 540;
 
-    return Scaffold(
-      body: Stack(
-        children: [
-          const Positioned.fill(child: CosmicBackground()),
-          if (!showPhoneFrame)
-            const Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              height: 200,
-              child: IgnorePointer(child: CustomPaint(painter: HorizonPainter())),
-            ),
-          SafeArea(
-            child: Column(
-              children: [
-                if (screenW > 540) _buildSimulatorToolbar(),
-                Expanded(
-                  child: showPhoneFrame
-                      ? Center(child: _buildAndroidVirtualPhone())
-                      : Stack(
-                          children: [
-                            _buildStageContent(inPhone: false),
-                            if (_activePushBanner != null) _buildPushNotificationBanner(),
-                            if (_modal != _PhoneModal.none) _buildInScreenModalOverlay(),
-                          ],
-                        ),
-                ),
-              ],
-            ),
+    final bodyContent = Stack(
+      children: [
+        const Positioned.fill(child: CosmicBackground()),
+        if (!showPhoneFrame)
+          const Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: 200,
+            child: IgnorePointer(child: CustomPaint(painter: HorizonPainter())),
           ),
-        ],
-      ),
+        SafeArea(
+          child: Column(
+            children: [
+              if (screenW > 540) _buildSimulatorToolbar(),
+              Expanded(
+                child: showPhoneFrame
+                    ? Center(child: _buildAndroidVirtualPhone())
+                    : Stack(
+                        children: [
+                          _buildStageContent(inPhone: false),
+                          if (_activePushBanner != null) _buildPushNotificationBanner(),
+                          if (_modal != _PhoneModal.none) _buildInScreenModalOverlay(),
+                        ],
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+
+    return Scaffold(
+      body: _nightVisionMode
+          ? ColorFiltered(
+              colorFilter: const ColorFilter.matrix(<double>[
+                0.78, 0.22, 0.08, 0, 0,
+                0.00, 0.14, 0.00, 0, 0,
+                0.00, 0.00, 0.06, 0, 0,
+                0.00, 0.00, 0.00, 1, 0,
+              ]),
+              child: bodyContent,
+            )
+          : bodyContent,
     );
   }
 
@@ -2875,6 +2897,70 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               ],
             ),
           ),
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              color: Colors.white.withOpacity(0.05),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: _nightVisionMode ? kRed.withOpacity(0.55) : Colors.white12),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.remove_red_eye_rounded,
+                  color: _nightVisionMode ? kRed : Colors.white54,
+                  size: 18,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _tr('Mode Vision Nocturne (Rouge)', 'Red Night-Vision Mode'),
+                        style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700),
+                      ),
+                      Text(
+                        _tr('Préserve la vue sur le terrain à l’observation', 'Preserves dark adaptation during sighting'),
+                        style: const TextStyle(color: Colors.white54, fontSize: 10),
+                      ),
+                    ],
+                  ),
+                ),
+                Switch(
+                  value: _nightVisionMode,
+                  activeColor: kRed,
+                  onChanged: (v) => setState(() => _nightVisionMode = v),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: Colors.white,
+                side: BorderSide(color: kViolet.withOpacity(0.55)),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                padding: const EdgeInsets.symmetric(vertical: 8),
+              ),
+              onPressed: () {
+                _countrySearchCtrl.clear();
+                setState(() {
+                  _continentFilter = 'ALL';
+                  _switchingCountryFromProfile = true;
+                  _modal = _PhoneModal.dialPicker;
+                });
+              },
+              icon: const Icon(Icons.public_rounded, size: 15, color: kViolet),
+              label: Text(
+                '${_tr('Changer de pays', 'Switch Country')} (${_city.flag} $_countryLabel · 195)',
+                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+              ),
+            ),
+          ),
           const SizedBox(height: 10),
           if (_loadingNotifFeed && alerts.isEmpty)
             Padding(
@@ -3094,13 +3180,18 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                 return InkWell(
                   borderRadius: BorderRadius.circular(10),
                   onTap: () {
+                    final fromProfile = _switchingCountryFromProfile;
                     setState(() {
                       _dialCountry = item;
                       _preferredCountryCode = item.code;
                       _lang = langForCountry(item.code);
                       _langManuallyChosen = false;
+                      _switchingCountryFromProfile = false;
                       _modal = _PhoneModal.none;
                     });
+                    if (fromProfile && _stage == _AppStage.ready) {
+                      _authorizeAndDetectGps();
+                    }
                   },
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
@@ -3291,6 +3382,70 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                   onChanged: _notifSubscribed ? _toggleWeatherNotificationSubscription : null,
                 ),
               ],
+            ),
+          ),
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              color: Colors.white.withOpacity(0.05),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: _nightVisionMode ? kRed.withOpacity(0.55) : Colors.white12),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.remove_red_eye_rounded,
+                  color: _nightVisionMode ? kRed : Colors.white54,
+                  size: 18,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _tr('Mode Vision Nocturne (Rouge)', 'Red Night-Vision Mode'),
+                        style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700),
+                      ),
+                      Text(
+                        _tr('Préserve la vue sur le terrain à l’observation', 'Preserves dark adaptation during sighting'),
+                        style: const TextStyle(color: Colors.white54, fontSize: 10),
+                      ),
+                    ],
+                  ),
+                ),
+                Switch(
+                  value: _nightVisionMode,
+                  activeColor: kRed,
+                  onChanged: (v) => setState(() => _nightVisionMode = v),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: Colors.white,
+                side: BorderSide(color: kViolet.withOpacity(0.55)),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                padding: const EdgeInsets.symmetric(vertical: 8),
+              ),
+              onPressed: () {
+                _countrySearchCtrl.clear();
+                setState(() {
+                  _continentFilter = 'ALL';
+                  _switchingCountryFromProfile = true;
+                  _modal = _PhoneModal.dialPicker;
+                });
+              },
+              icon: const Icon(Icons.public_rounded, size: 15, color: kViolet),
+              label: Text(
+                '${_tr('Changer de pays', 'Switch Country')} (${_city.flag} $_countryLabel · 195)',
+                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+              ),
             ),
           ),
           const SizedBox(height: 10),
@@ -4071,34 +4226,43 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   }
 
   Widget _buildAppScrollContent({required bool inPhone}) {
-    return SingleChildScrollView(
-      controller: _mainScrollCtrl,
-      padding: EdgeInsets.fromLTRB(inPhone ? 14 : 18, 10, inPhone ? 14 : 18, inPhone ? 44 : 210),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 960),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _buildHeader(),
-              const SizedBox(height: 10),
-              _buildHadithMarqueeBanner(),
-              if (_tab != 3) ...[
-                const SizedBox(height: 12),
-                _buildLocalCountryCitiesBar(),
+    return RefreshIndicator(
+      color: kGold,
+      backgroundColor: const Color(0xFF101432),
+      onRefresh: () async {
+        _loadAllForCurrentCity();
+        await Future.delayed(const Duration(milliseconds: 600));
+      },
+      child: SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        controller: _mainScrollCtrl,
+        padding: EdgeInsets.fromLTRB(inPhone ? 14 : 18, 10, inPhone ? 14 : 18, inPhone ? 44 : 210),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 960),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildHeader(),
+                const SizedBox(height: 10),
+                _buildHadithMarqueeBanner(),
+                if (_tab != 3) ...[
+                  const SizedBox(height: 12),
+                  _buildLocalCountryCitiesBar(),
+                ],
+                if (!inPhone) ...[
+                  const SizedBox(height: 16),
+                  _buildNavigationTabs(),
+                ],
+                SizedBox(height: _tab == 3 ? 12 : 16),
+                if (_tab == 0) _buildEveningTab(),
+                if (_tab == 1) _buildCalendarTab(),
+                if (_tab == 2) _buildHilalTab(),
+                if (_tab == 3) _buildRegionsTab(),
+                const SizedBox(height: 24),
+                _buildFooter(),
               ],
-              if (!inPhone) ...[
-                const SizedBox(height: 16),
-                _buildNavigationTabs(),
-              ],
-              SizedBox(height: _tab == 3 ? 12 : 16),
-              if (_tab == 0) _buildEveningTab(),
-              if (_tab == 1) _buildCalendarTab(),
-              if (_tab == 2) _buildHilalTab(),
-              if (_tab == 3) _buildRegionsTab(),
-              const SizedBox(height: 24),
-              _buildFooter(),
-            ],
+            ),
           ),
         ),
       ),
@@ -4590,11 +4754,19 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             ),
           ],
           const SizedBox(height: 14),
+          _buildSunsetCountdownPill(d),
+          const SizedBox(height: 14),
           _buildSunMoonTimesBar(d),
+          if (d['prayers'] != null) ...[
+            const SizedBox(height: 14),
+            _buildPrayerTimesAndQiblaCard(d),
+          ],
           if (d['weather_current'] != null) ...[
             const SizedBox(height: 14),
             _buildLiveWeatherCard(d['weather_current'] as Map<String, dynamic>),
           ],
+          const SizedBox(height: 14),
+          _buildHorizonSimulatorCard(d),
           const SizedBox(height: 14),
           _buildCompassAndTurbulenceCard(d),
           const SizedBox(height: 14),
@@ -4617,6 +4789,210 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           _buildEveningGauges(d),
         ],
       ],
+    );
+  }
+
+  Widget _buildSunsetCountdownPill(Map<String, dynamic> d) {
+    final sUtc = (d['sunset_utc'] as String?) ?? '';
+    final parsed = DateTime.tryParse('${sUtc}Z');
+    if (parsed == null) return const SizedBox.shrink();
+    final diff = parsed.difference(_nowUtc);
+    String label;
+    Color col;
+    if (diff.isNegative) {
+      final passedMin = diff.inMinutes.abs();
+      final lag = (d['lag_minutes'] as num?)?.toInt() ?? 0;
+      if (lag > 0 && passedMin <= lag) {
+        final left = lag - passedMin;
+        label = _tr(
+          '🔭 Fenêtre d’observation OUVERTE (${left}m avant le coucher de la Lune)',
+          '🔭 Sighting Window OPEN (${left}m before Moonset)',
+        );
+        col = kGreen;
+      } else {
+        label = _tr(
+          '🌅 Maghrib / Coucher du Soleil passé (${d['sunset'] ?? '—'})',
+          '🌅 Sunset / Maghrib passed (${d['sunset'] ?? '—'})',
+        );
+        col = kCyan;
+      }
+    } else {
+      final hrs = diff.inHours;
+      final mins = diff.inMinutes % 60;
+      final secs = diff.inSeconds % 60;
+      final hh = hrs.toString().padLeft(2, '0');
+      final mm = mins.toString().padLeft(2, '0');
+      final ss = secs.toString().padLeft(2, '0');
+      label = _tr(
+        '⏳ Coucher du Soleil / Maghrib dans $hh h $mm m $ss s',
+        '⏳ Sunset / Maghrib in ${hh}h ${mm}m ${ss}s',
+      );
+      col = kGold;
+    }
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: col.withOpacity(0.12),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: col.withOpacity(0.5)),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Flexible(
+            child: Text(
+              label,
+              textAlign: TextAlign.center,
+              style: TextStyle(color: col, fontSize: 11.5, fontWeight: FontWeight.w800),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPrayerTimesAndQiblaCard(Map<String, dynamic> d) {
+    final p = (d['prayers'] as Map<String, dynamic>?) ?? {};
+    final q = (d['qibla'] as Map<String, dynamic>?) ?? {};
+    final qDeg = toD(q['bearing_deg']);
+    final qKm = q['distance_km'];
+
+    final slots = [
+      ('Fajr', (p['fajr'] as String?) ?? '—', Icons.bedtime_rounded),
+      (_tr('Lever', 'Sunrise'), (p['sunrise'] as String?) ?? '—', Icons.wb_twilight_rounded),
+      ('Dhuhr', (p['dhuhr'] as String?) ?? '—', Icons.wb_sunny_rounded),
+      ('Asr', (p['asr'] as String?) ?? '—', Icons.sunny_snowing),
+      ('Maghrib', (p['maghrib'] as String?) ?? '—', Icons.nights_stay_rounded),
+      ('Isha', (p['isha'] as String?) ?? '—', Icons.dark_mode_rounded),
+    ];
+
+    return Glass(
+      accent: kGreen,
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: SectionTitle(
+                  _tr('HORAIRES DE PRIÈRE & QIBLA', 'SCIENTIFIC PRAYER TIMES & QIBLA'),
+                  icon: Icons.mosque_rounded,
+                  color: kGreen,
+                ),
+              ),
+              if (qDeg != null)
+                Pill(
+                  '🕋 ${qDeg.toStringAsFixed(0)}°${qKm != null ? ' · $qKm km' : ''}',
+                  kGold,
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          GridView.count(
+            crossAxisCount: 3,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            mainAxisSpacing: 6,
+            crossAxisSpacing: 6,
+            childAspectRatio: 2.05,
+            children: slots.map((s) {
+              final isMaghrib = s.$1 == 'Maghrib';
+              return Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                decoration: BoxDecoration(
+                  color: isMaghrib ? kGold.withOpacity(0.16) : Colors.white.withOpacity(0.04),
+                  borderRadius: BorderRadius.circular(11),
+                  border: Border.all(color: isMaghrib ? kGold.withOpacity(0.65) : Colors.white12),
+                ),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      s.$1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: isMaghrib ? kGold : Colors.white60,
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      s.$2,
+                      style: TextStyle(
+                        color: isMaghrib ? kGold : Colors.white,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }).toList(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHorizonSimulatorCard(Map<String, dynamic> d) {
+    final moonAz = toD(d['moon_azimuth_deg']) ?? 270.0;
+    final sunAz = toD(d['sun_azimuth_deg']) ?? 270.0;
+    final moonAlt = toD(d['altitude_deg']) ?? 0.0;
+    final illum = toD(d['illumination']) ?? 1.0;
+    final waxing = (d['waxing'] as bool?) ?? true;
+    final signedDaz = ((moonAz - sunAz + 540) % 360) - 180;
+    final hands = (moonAlt / 10.0).clamp(0.0, 4.0);
+
+    String guideText;
+    if (moonAlt <= 0) {
+      guideText = _tr(
+        'La Lune est sous l’horizon au coucher du Soleil : aucun repère visuel dans le ciel crépusculaire.',
+        'The Moon is below the horizon at sunset: no crescent visible in the twilight sky.',
+      );
+    } else {
+      final sideFr = signedDaz.abs() < 2 ? 'juste au-dessus du' : (signedDaz < 0 ? 'légèrement à gauche du' : 'légèrement à droite du');
+      final sideEn = signedDaz.abs() < 2 ? 'directly above' : (signedDaz < 0 ? 'slightly left of' : 'slightly right of');
+      guideText = _tr(
+        'Repère visuel : regardez $sideFr coucher du Soleil, à ~${hands.toStringAsFixed(1)} largeur(s) de poing (${moonAlt.toStringAsFixed(1)}°) au-dessus de l’horizon.',
+        'Sighting cue: look $sideEn sunset, ~${hands.toStringAsFixed(1)} fist-width(s) (${moonAlt.toStringAsFixed(1)}°) above the horizon.',
+      );
+    }
+
+    return Glass(
+      accent: kOrange,
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SectionTitle(
+            _tr('VUE DE L’HORIZON OUEST (OÙ REGARDER CE SOIR)', 'WESTERN HORIZON SKY VIEW (WHERE TO LOOK)'),
+            icon: Icons.landscape_rounded,
+            color: kOrange,
+          ),
+          const SizedBox(height: 10),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(14),
+            child: SizedBox(
+              height: 142,
+              width: double.infinity,
+              child: CustomPaint(
+                painter: HorizonSkyPainter(
+                  moonAz: moonAz,
+                  sunAz: sunAz,
+                  moonAlt: moonAlt,
+                  illumination: illum,
+                  waxing: waxing,
+                  westLabel: _isEn ? 'W' : 'O',
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(guideText, style: const TextStyle(color: Colors.white70, fontSize: 11.5, height: 1.4)),
+        ],
+      ),
     );
   }
 
@@ -4697,13 +5073,46 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SectionTitle(
-            _tr(
-              'BOUSSOLE DE VISÉE & TURBULENCE ATMOSPHÉRIQUE',
-              'SIGHTING COMPASS & ATMOSPHERIC TURBULENCE',
-            ),
-            icon: Icons.explore_rounded,
-            color: kGold,
+          Row(
+            children: [
+              Expanded(
+                child: SectionTitle(
+                  _tr(
+                    'BOUSSOLE DE VISÉE & TURBULENCE ATMOSPHÉRIQUE',
+                    'SIGHTING COMPASS & ATMOSPHERIC TURBULENCE',
+                  ),
+                  icon: Icons.explore_rounded,
+                  color: kGold,
+                ),
+              ),
+              InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: () => setState(() => _nightVisionMode = !_nightVisionMode),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: _nightVisionMode ? kRed.withOpacity(0.24) : Colors.white.withOpacity(0.06),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: _nightVisionMode ? kRed : Colors.white24),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.remove_red_eye_rounded, size: 12, color: _nightVisionMode ? kRed : Colors.white70),
+                      const SizedBox(width: 4),
+                      Text(
+                        _tr('Nuit', 'Night'),
+                        style: TextStyle(
+                          color: _nightVisionMode ? kRed : Colors.white70,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 12),
           Row(
@@ -4716,6 +5125,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                   moonAlt: moonAlt,
                   westLabel: _isEn ? 'W' : 'O',
                   deviceHeadingDeg: _compassHeading,
+                  qiblaDeg: toD((d['qibla'] as Map<String, dynamic>?)?['bearing_deg']),
                 ),
               ),
               const SizedBox(width: 14),
@@ -5758,6 +6168,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     final w = _worldTop5Data;
     final col = levelColor(w?['global_rule_level'] as String?);
     final top5 = ((w?['top5'] as List?) ?? []).cast<Map<String, dynamic>>();
+    final mapPoints = ((w?['map_points'] as List?) ?? []).cast<Map<String, dynamic>>();
     final continents = ((w?['continents'] as List?) ?? []).cast<Map<String, dynamic>>();
     final evenings = ((w?['evenings'] as List?) ?? []).cast<Map<String, dynamic>>();
 
@@ -5825,6 +6236,39 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               'Global scan of 195 countries (Africa, Europe, Asia, Americas, Oceania)…',
             ))
           else if (w != null) ...[
+            if (mapPoints.isNotEmpty) ...[
+              Text(
+                _tr('CARTE MONDIALE DE VISIBILITÉ (COURBES D’ODEH)', 'WORLD CRESCENT VISIBILITY MAP (ODEH CURVES)'),
+                style: const TextStyle(color: kCyan, fontSize: 10.5, fontWeight: FontWeight.w900, letterSpacing: 0.6),
+              ),
+              const SizedBox(height: 6),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(14),
+                child: SizedBox(
+                  height: 158,
+                  width: double.infinity,
+                  child: CustomPaint(
+                    painter: WorldVisibilityMapPainter(
+                      mapPoints: mapPoints,
+                      top5: top5,
+                      userLat: _city.lat,
+                      userLon: _city.lon,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  Pill(_tr('Œil nu', 'Naked eye'), kGreen, icon: Icons.circle),
+                  Pill(_tr('Jumelles', 'Binoculars'), kGold, icon: Icons.circle),
+                  Pill(_tr('Votre pays', 'Your Country'), kCyan, icon: Icons.my_location_rounded),
+                ],
+              ),
+              const SizedBox(height: 12),
+            ],
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
@@ -5956,6 +6400,24 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             '${_tr('Conjonction exacte (Nouvelle Lune)', 'Exact Conjunction (New Moon)')} : ${h['conjunction_label']}',
             style: const TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.bold),
           ),
+          Builder(builder: (_) {
+            final cUtc = (h['conjunction_utc'] as String?) ?? '';
+            final dtC = DateTime.tryParse('${cUtc}Z');
+            if (dtC == null) return const SizedBox.shrink();
+            final diff = dtC.difference(_nowUtc);
+            if (diff.isNegative) return const SizedBox.shrink();
+            final days = diff.inDays;
+            final hrs = diff.inHours % 24;
+            final mins = diff.inMinutes % 60;
+            return Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Pill(
+                _tr('⏳ Dans $days j • $hrs h $mins min', '⏳ In ${days}d • ${hrs}h ${mins}m'),
+                kGold,
+                icon: Icons.hourglass_bottom_rounded,
+              ),
+            );
+          }),
           const SizedBox(height: 12),
           _startCard(
             _tr('1er $hMonth (Visibilité à l’œil nu)', '1st $hMonth (Naked-Eye Visibility)'),

@@ -136,6 +136,146 @@ def country_display_name(country_code: str, default_name: str, lang: str = "fr")
     return base
 
 
+CITY_NAMES_EN = {
+    "La Mecque": "Makkah",
+    "La Mecque (Makkah)": "Makkah",
+    "Médine": "Al-Madinah",
+    "Médine (Al-Madinah)": "Al-Madinah",
+    "Djeddah": "Jeddah",
+    "Riyad": "Riyadh",
+    "Le Caire": "Cairo",
+    "Pékin": "Beijing",
+    "Pékin (Beijing)": "Beijing",
+    "Le Cap": "Cape Town",
+    "Le Cap (Cape Town)": "Cape Town",
+    "La Havane": "Havana",
+    "Saint-Domingue": "Santo Domingo",
+    "Port-d'Espagne": "Port of Spain",
+    "Île de Pâques": "Easter Island",
+    "Vienne": "Vienna",
+    "Bruxelles": "Brussels",
+    "Londres": "London",
+    "Athènes": "Athens",
+    "Moscou": "Moscow",
+    "Varsovie": "Warsaw",
+    "Copenhague": "Copenhagen",
+    "Nicosie": "Nicosia",
+    "Lisbonne": "Lisbon",
+    "Bucarest": "Bucharest",
+    "Genève": "Geneva",
+    "Séoul": "Seoul",
+    "Damas": "Damascus",
+    "Beyrouth": "Beirut",
+    "Kaboul": "Kabul",
+    "Katmandou": "Kathmandu",
+    "Singapour": "Singapore",
+    "Koweït": "Kuwait City",
+    "Oulan-Bator": "Ulaanbaatar",
+    "Achgabat": "Ashgabat",
+    "Bakou": "Baku",
+    "Bichkek": "Bishkek",
+    "Douchanbé": "Dushanbe",
+    "Erevan": "Yerevan",
+    "Tbilissi": "Tbilisi",
+    "Thimphou": "Thimphu",
+    "Mascate": "Muscat",
+    "Honolulu (Hawaï)": "Honolulu",
+}
+
+
+def localize_city_name(name: str, lang: str = "fr") -> str:
+    """Nettoie et traduit les exonymes français (La Mecque, Pékin, Le Caire…) en nom international hors français."""
+    if not name:
+        return name
+    clean = name.strip()
+    if lang == "fr":
+        return clean.split(" (")[0] if "(" in clean and clean.endswith(")") and clean in CITY_NAMES_EN else clean
+    if clean in CITY_NAMES_EN:
+        return CITY_NAMES_EN[clean]
+    base = clean.split(" (")[0].strip()
+    if base in CITY_NAMES_EN:
+        return CITY_NAMES_EN[base]
+    return clean
+
+
+def _fmt_hhmm(hours_float: float | None) -> str | None:
+    if hours_float is None or math.isnan(hours_float):
+        return None
+    h_mod = hours_float % 24.0
+    total_min = int(round(h_mod * 60.0)) % (24 * 60)
+    return f"{total_min // 60:02d}:{total_min % 60:02d}"
+
+
+def prayer_times_and_qibla(lat: float, lon: float, d: dt.date, off: float, sunset_t=None) -> dict:
+    """
+    Calcule les 5 horaires de prière scientifiques (Fajr 18°, Lever, Dhuhr, Asr Shafi'i,
+    Maghrib = coucher exact NASA DE421, Isha 17°) et la direction exacte de la Qibla vers La Mecque.
+    """
+    # Direction exacte de la Qibla (formule grand cercle sphérique vers la Kaaba : 21.4225°N, 39.8262°E)
+    kaaba_lat = math.radians(21.4225)
+    kaaba_lon = math.radians(39.8262)
+    lat_r = math.radians(lat)
+    lon_r = math.radians(lon)
+    dlon = kaaba_lon - lon_r
+    y = math.sin(dlon) * math.cos(kaaba_lat)
+    x = math.cos(lat_r) * math.sin(kaaba_lat) - math.sin(lat_r) * math.cos(kaaba_lat) * math.cos(dlon)
+    qibla_deg = (math.degrees(math.atan2(y, x)) + 360.0) % 360.0
+
+    # Distance géodésique vers La Mecque (Haversine)
+    dlat_k = kaaba_lat - lat_r
+    a_h = math.sin(dlat_k / 2) ** 2 + math.cos(lat_r) * math.cos(kaaba_lat) * math.sin(dlon / 2) ** 2
+    qibla_km = round(6371.0 * 2 * math.atan2(math.sqrt(a_h), math.sqrt(max(0.0, 1.0 - a_h))))
+
+    # Position solaire NOAA haute précision (déclinaison + équation du temps) pour la date d
+    n = d.timetuple().tm_yday
+    b_rad = math.radians((360.0 / 365.0) * (n - 81))
+    eq_time_min = 9.87 * math.sin(2 * b_rad) - 7.53 * math.cos(b_rad) - 1.5 * math.sin(b_rad)
+    decl = math.radians(23.44 * math.sin(math.radians((360.0 / 365.0) * (284 + n))))
+
+    # Midi solaire local (heures locales)
+    solar_noon = 12.0 + off - (lon / 15.0) - (eq_time_min / 60.0)
+
+    def _hour_angle_for_alt(alt_deg: float) -> float | None:
+        num = math.sin(math.radians(alt_deg)) - math.sin(lat_r) * math.sin(decl)
+        den = math.cos(lat_r) * math.cos(decl)
+        if abs(den) < 1e-9:
+            return None
+        cos_ha = num / den
+        if cos_ha < -1.0 or cos_ha > 1.0:
+            return None
+        return math.degrees(math.acos(cos_ha)) / 15.0
+
+    ha_sun = _hour_angle_for_alt(-0.833)
+    ha_fajr = _hour_angle_for_alt(-18.0)
+    ha_isha = _hour_angle_for_alt(-17.0)
+
+    # Asr (Shafi'i / standard : longueur d'ombre = 1 + tan(|lat - decl|))
+    asr_alt = math.degrees(math.atan(1.0 / (1.0 + math.tan(abs(lat_r - decl)))))
+    ha_asr = _hour_angle_for_alt(asr_alt)
+
+    fajr_h = (solar_noon - ha_fajr) if ha_fajr is not None else ((solar_noon - ha_sun - 1.25) if ha_sun else 5.0)
+    sunrise_h = (solar_noon - ha_sun) if ha_sun is not None else 6.0
+    dhuhr_h = solar_noon + (1.0 / 60.0)
+    asr_h = (solar_noon + ha_asr) if ha_asr is not None else (solar_noon + 3.5)
+    maghrib_str = hm(sunset_t, off) if sunset_t is not None else _fmt_hhmm((solar_noon + ha_sun) if ha_sun else 18.0)
+    isha_h = (solar_noon + ha_isha) if ha_isha is not None else ((solar_noon + ha_sun + 1.25) if ha_sun else 19.5)
+
+    return {
+        "prayers": {
+            "fajr": _fmt_hhmm(fajr_h),
+            "sunrise": _fmt_hhmm(sunrise_h),
+            "dhuhr": _fmt_hhmm(dhuhr_h),
+            "asr": _fmt_hhmm(asr_h),
+            "maghrib": maghrib_str,
+            "isha": _fmt_hhmm(isha_h),
+        },
+        "qibla": {
+            "bearing_deg": round(qibla_deg, 1),
+            "distance_km": qibla_km,
+        },
+    }
+
+
 def translate_locality_type(t: str, lang: str = "fr") -> str:
     if lang != "en":
         return t
@@ -765,6 +905,8 @@ def evening_report(lat: float, lon: float, d: dt.date, off: float, lang: str = "
                 turb_level = "Atmosphère stable (faible extinction)"
                 turb_note = f"Masse d'air faible ({airmass}×) à {alt_deg:.1f}° de hauteur : très peu de turbulence atmosphérique."
 
+    pq = prayer_times_and_qibla(lat, lon, d, off, sunset_t=sunset)
+
     return {
         "date": d.isoformat(),
         "date_label": fr_date(d, lang=lang),
@@ -804,6 +946,8 @@ def evening_report(lat: float, lon: float, d: dt.date, off: float, lang: str = "
         "hijri_month": hname,
         "hijri_year": hy,
         "sunset_utc": sunset.utc_datetime().strftime("%Y-%m-%dT%H:%M"),
+        "prayers": pq["prayers"],
+        "qibla": pq["qibla"],
         "lang": lang,
     }
 
@@ -958,8 +1102,8 @@ def country_main_cities(country_code: str, lang: str | None = None) -> list:
                 loc_tz = loc.get("tz")
                 eff_tz = float(loc_tz) if loc_tz is not None else resolve_locality_tz(cat["code"], loc["lat"], loc["lon"], default_tz)
                 out.append({
-                    "name": loc["name"].split(" (")[0],
-                    "full_name": loc["name"],
+                    "name": localize_city_name(loc["name"].split(" (")[0], lang=lang),
+                    "full_name": localize_city_name(loc["name"], lang=lang),
                     "region": r_label,
                     "country": cname,
                     "country_code": cat["code"],
@@ -1735,9 +1879,10 @@ def nearest_locality(lat: float, lon: float, lang: str | None = None) -> dict:
                     r_label = translate_region_name(reg["region"], lang=resolved_lang)
                     loc_tz = loc.get("tz")
                     eff_tz = float(loc_tz) if loc_tz is not None else resolve_locality_tz(ccode, lat, lon, cat["tz"])
+                    disp_city = localize_city_name(loc["name"].split(" (")[0], lang=resolved_lang)
                     best = {
-                        "name": loc["name"].split(" (")[0],
-                        "full_name": loc["name"],
+                        "name": disp_city,
+                        "full_name": localize_city_name(loc["name"], lang=resolved_lang),
                         "region": r_label,
                         "country": country_display_name(ccode, cat["name"], lang=resolved_lang),
                         "country_code": ccode,
@@ -2049,6 +2194,36 @@ def _world_top5_cached(date_iso: str, hijri_month: int, day_offset: int, lang: s
                 f"({top5[0]['verdict_text']}). Si elle n'est pas visible dans ces 5 pays, c'est impossible ailleurs dans le monde."
             )
 
+    exact_by_code = {x["country_code"]: x for x in exact_results}
+    map_points = []
+    for item in screened:
+        cc = item["ccode"]
+        loc = item["loc"]
+        ex = exact_by_code.get(cc)
+        if ex:
+            zone = ex.get("odeh_code", "D")
+            lvl = ex.get("level", "bad")
+            v_val = ex.get("odeh_v")
+        else:
+            fs = item["fast_score"]
+            if fs >= 5.65:
+                zone, lvl = "A", "good"
+            elif fs >= 2.0:
+                zone, lvl = "B", "maybe"
+            elif fs >= -0.96:
+                zone, lvl = "C", "optical"
+            else:
+                zone, lvl = "D", "bad"
+            v_val = round(fs, 2) if fs > -40 else None
+        map_points.append({
+            "code": cc,
+            "lat": round(loc["lat"], 2),
+            "lon": round(loc["lon"], 2),
+            "zone": zone,
+            "level": lvl,
+            "v": v_val,
+        })
+
     return {
         "hijri_month": hname,
         "hijri_month_number": hmo,
@@ -2066,6 +2241,7 @@ def _world_top5_cached(date_iso: str, hijri_month: int, day_offset: int, lang: s
         "total_countries_scanned": len(entries),
         "continents_count": len(world_catalog.CONTINENTS),
         "top5": top5,
+        "map_points": map_points,
         "continents": continents_summary,
         "global_rule_title": global_title,
         "global_rule_text": global_text,

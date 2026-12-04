@@ -667,12 +667,14 @@ class CompassPainter extends CustomPainter {
   final double moonAlt;
   final String westLabel;
   final double? deviceHeadingDeg; // Cap magnétique temps réel du téléphone (null sur desktop/web sans capteur)
+  final double? qiblaDeg; // Direction exacte de la Qibla (0..360°)
   CompassPainter({
     required this.moonAz,
     required this.sunAz,
     required this.moonAlt,
     this.westLabel = 'O',
     this.deviceHeadingDeg,
+    this.qiblaDeg,
   });
 
   @override
@@ -805,6 +807,30 @@ class CompassPainter extends CustomPainter {
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6),
     );
     canvas.drawCircle(moonTip, 4, Paint()..color = Colors.white);
+
+    // Direction de la Qibla (flèche émeraude vers La Mecque)
+    if (qiblaDeg != null) {
+      final qRad = (qiblaDeg! - 90) * math.pi / 180.0;
+      final qPos = c + Offset(math.cos(qRad), math.sin(qRad)) * (r * 0.70);
+      canvas.drawLine(
+        c,
+        qPos,
+        Paint()
+          ..color = kGreen.withOpacity(0.75)
+          ..strokeWidth = 1.8
+          ..strokeCap = StrokeCap.round,
+      );
+      canvas.drawCircle(qPos, 4.5, Paint()..color = kGreen);
+      final qTp = TextPainter(
+        text: const TextSpan(
+          text: 'Q',
+          style: TextStyle(color: Color(0xFF07091C), fontSize: 7.5, fontWeight: FontWeight.w900),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      qTp.paint(canvas, qPos - Offset(qTp.width / 2, qTp.height / 2));
+    }
+
     canvas.drawCircle(c, 4, Paint()..color = kGold);
     canvas.restore();
   }
@@ -814,5 +840,315 @@ class CompassPainter extends CustomPainter {
       old.moonAz != moonAz ||
       old.sunAz != sunAz ||
       old.moonAlt != moonAlt ||
-      old.deviceHeadingDeg != deviceHeadingDeg;
+      old.deviceHeadingDeg != deviceHeadingDeg ||
+      old.qiblaDeg != qiblaDeg;
+}
+
+// ═══════════════════════════ SIMULATEUR VISUEL DE L'HORIZON OUEST (VUE DU CIEL) ═══════════════════════════
+class HorizonSkyPainter extends CustomPainter {
+  final double moonAz;
+  final double sunAz;
+  final double moonAlt;
+  final double illumination;
+  final bool waxing;
+  final String westLabel;
+
+  HorizonSkyPainter({
+    required this.moonAz,
+    required this.sunAz,
+    required this.moonAlt,
+    required this.illumination,
+    required this.waxing,
+    this.westLabel = 'O',
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final horizonY = h * 0.80;
+
+    // Dégradé crépusculaire réaliste (bleu nuit au zénith -> violet -> lueur dorée/orangée à l'horizon)
+    final skyRect = Rect.fromLTWH(0, 0, w, horizonY);
+    canvas.drawRect(
+      skyRect,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Color(0xFF070B22),
+            Color(0xFF151742),
+            Color(0xFF3A1E4E),
+            Color(0xFF9C4234),
+            Color(0xFFFFA54F),
+          ],
+          stops: [0.0, 0.35, 0.68, 0.88, 1.0],
+        ).createShader(skyRect),
+    );
+
+    // Halo du Soleil juste couché au centre de l'horizon
+    final sunX = w * 0.5;
+    canvas.drawCircle(
+      Offset(sunX, horizonY),
+      w * 0.24,
+      Paint()
+        ..shader = RadialGradient(
+          colors: [const Color(0xFFFFD875).withOpacity(0.55), Colors.transparent],
+        ).createShader(Rect.fromCircle(center: Offset(sunX, horizonY), radius: w * 0.24)),
+    );
+
+    // Lignes de hauteur angulaire (5°, 10°, 15°, 20°)
+    const maxAltSpan = 24.0;
+    final gridPaint = Paint()
+      ..color = Colors.white.withOpacity(0.12)
+      ..strokeWidth = 0.7;
+    for (final deg in [5, 10, 15, 20]) {
+      final gy = horizonY - (deg / maxAltSpan) * (horizonY - 14);
+      canvas.drawLine(Offset(0, gy), Offset(w, gy), gridPaint);
+      final tp = TextPainter(
+        text: TextSpan(text: '$deg°', style: TextStyle(color: Colors.white.withOpacity(0.42), fontSize: 9)),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(canvas, Offset(6, gy - 11));
+    }
+
+    // Étoiles discrètes en haut du ciel
+    final starRnd = math.Random(42);
+    for (int i = 0; i < 24; i++) {
+      final sx = starRnd.nextDouble() * w;
+      final sy = starRnd.nextDouble() * horizonY * 0.55;
+      canvas.drawCircle(Offset(sx, sy), 0.7 + starRnd.nextDouble() * 0.8, Paint()..color = Colors.white.withOpacity(0.55));
+    }
+
+    // Position réelle du croissant par rapport au Soleil (daz signé : gauche = sud-ouest / droite = nord-ouest)
+    final signedDaz = ((moonAz - sunAz + 540) % 360) - 180; // négatif = gauche (sud), positif = droite (nord)
+    final clampedDaz = signedDaz.clamp(-32.0, 32.0);
+    final moonX = sunX + (clampedDaz / 36.0) * (w * 0.44);
+    final clampedAlt = moonAlt.clamp(-4.0, 22.0);
+    final moonY = horizonY - (clampedAlt / maxAltSpan) * (horizonY - 14);
+
+    // Ligne pointillée Soleil -> Lune si Lune au-dessus de l'horizon
+    if (moonAlt > 0) {
+      final guidePaint = Paint()
+        ..color = kGold.withOpacity(0.45)
+        ..strokeWidth = 1.1;
+      const steps = 10;
+      for (int i = 0; i < steps; i += 2) {
+        final t0 = i / steps;
+        final t1 = (i + 1) / steps;
+        canvas.drawLine(
+          Offset(sunX + (moonX - sunX) * t0, horizonY + (moonY - horizonY) * t0),
+          Offset(sunX + (moonX - sunX) * t1, horizonY + (moonY - horizonY) * t1),
+          guidePaint,
+        );
+      }
+      // Croissant lumineux orienté vers le Soleil
+      canvas.drawCircle(
+        Offset(moonX, moonY),
+        16,
+        Paint()
+          ..shader = RadialGradient(colors: [kGold.withOpacity(0.55), Colors.transparent])
+              .createShader(Rect.fromCircle(center: Offset(moonX, moonY), radius: 16)),
+      );
+      canvas.save();
+      canvas.translate(moonX, moonY);
+      final rMoon = 9.0;
+      final outer = Path()..addOval(Rect.fromCircle(center: Offset.zero, radius: rMoon));
+      final offsetRatio = illumination < 8 ? 0.28 : (illumination < 25 ? 0.50 : 0.75);
+      final cut = Path()
+        ..addOval(Rect.fromCircle(center: Offset(waxing ? -rMoon * offsetRatio : rMoon * offsetRatio, -rMoon * 0.12), radius: rMoon * 0.92));
+      final crescentPath = Path.combine(PathOperation.difference, outer, cut);
+      canvas.drawPath(crescentPath, Paint()..color = const Color(0xFFFFF3C2));
+      canvas.restore();
+    }
+
+    // Silhouette d'horizon sombre en bas
+    final ground = Path()..moveTo(0, horizonY);
+    for (double x = 0; x <= w; x += w / 24) {
+      ground.lineTo(x, horizonY + math.sin(x / w * math.pi * 3) * 3.5);
+    }
+    ground
+      ..lineTo(w, h)
+      ..lineTo(0, h)
+      ..close();
+    canvas.drawPath(ground, Paint()..color = const Color(0xFF060818));
+
+    // Marqueur Soleil couchant sur l'horizon
+    canvas.drawCircle(Offset(sunX, horizonY + 2), 4.5, Paint()..color = kOrange);
+    final labels = [
+      ('S-$westLabel', w * 0.14, Colors.white54),
+      ('☀ $westLabel (${sunAz.toStringAsFixed(0)}°)', sunX, kOrange),
+      ('N-$westLabel', w * 0.86, Colors.white54),
+    ];
+    for (final l in labels) {
+      final tp = TextPainter(
+        text: TextSpan(text: l.$1, style: TextStyle(color: l.$3, fontSize: 9.5, fontWeight: FontWeight.w800)),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(canvas, Offset(l.$2 - tp.width / 2, horizonY + 8));
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant HorizonSkyPainter old) =>
+      old.moonAz != moonAz || old.sunAz != sunAz || old.moonAlt != moonAlt || old.illumination != illumination;
+}
+
+// ═══════════════════════════ CARTE MONDIALE DE VISIBILITÉ DU CROISSANT (COURBES D'ODEH) ═══════════════════════════
+class WorldVisibilityMapPainter extends CustomPainter {
+  final List<Map<String, dynamic>> mapPoints;
+  final List<Map<String, dynamic>> top5;
+  final double userLat;
+  final double userLon;
+
+  WorldVisibilityMapPainter({
+    required this.mapPoints,
+    required this.top5,
+    required this.userLat,
+    required this.userLon,
+  });
+
+  Offset _proj(double lat, double lon, Size size) {
+    final x = ((lon + 180.0) / 360.0) * size.width;
+    final clampedLat = lat.clamp(-60.0, 75.0);
+    final y = ((75.0 - clampedLat) / 135.0) * size.height;
+    return Offset(x, y);
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final rect = Offset.zero & size;
+
+    // Océan cosmique profond
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(rect, const Radius.circular(14)),
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFF070C24), Color(0xFF0E163A), Color(0xFF070C24)],
+        ).createShader(rect),
+    );
+
+    // Graticule (Équateur + méridiens)
+    final gridP = Paint()
+      ..color = Colors.white.withOpacity(0.07)
+      ..strokeWidth = 0.6;
+    for (final lat in [-30.0, 0.0, 30.0, 60.0]) {
+      final y = _proj(lat, 0, size).dy;
+      canvas.drawLine(Offset(0, y), Offset(w, y), gridP);
+    }
+    for (final lon in [-120.0, -60.0, 0.0, 60.0, 120.0]) {
+      final x = _proj(0, lon, size).dx;
+      canvas.drawLine(Offset(x, 0), Offset(x, h), gridP);
+    }
+
+    // Silhouettes simplifiées des 5 continents (polygones propres)
+    final landPaint = Paint()..color = const Color(0xFF1A2552).withOpacity(0.75);
+    final landBorder = Paint()
+      ..color = Colors.white.withOpacity(0.14)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.7;
+
+    const continents = [
+      // Amérique du Nord
+      [(-165.0, 65.0), (-125.0, 68.0), (-60.0, 52.0), (-75.0, 26.0), (-98.0, 16.0), (-118.0, 32.0), (-145.0, 60.0)],
+      // Amérique du Sud
+      [(-80.0, 10.0), (-50.0, 2.0), (-35.0, -8.0), (-55.0, -35.0), (-70.0, -54.0), (-76.0, -18.0)],
+      // Europe
+      [(-10.0, 36.0), (0.0, 51.0), (25.0, 68.0), (48.0, 64.0), (40.0, 42.0), (15.0, 38.0)],
+      // Afrique
+      [(-17.0, 15.0), (-6.0, 35.0), (32.0, 31.0), (51.0, 12.0), (40.0, -12.0), (20.0, -35.0), (12.0, -15.0), (8.0, 5.0), (-12.0, 6.0)],
+      // Asie
+      [(35.0, 42.0), (70.0, 70.0), (145.0, 66.0), (140.0, 36.0), (120.0, 22.0), (103.0, 2.0), (78.0, 8.0), (60.0, 24.0), (36.0, 14.0)],
+      // Océanie / Australie
+      [(114.0, -22.0), (142.0, -12.0), (153.0, -28.0), (145.0, -39.0), (115.0, -34.0)],
+    ];
+
+    for (final poly in continents) {
+      final path = Path();
+      for (int i = 0; i < poly.length; i++) {
+        final pt = _proj(poly[i].$2, poly[i].$1, size);
+        if (i == 0) {
+          path.moveTo(pt.dx, pt.dy);
+        } else {
+          path.lineTo(pt.dx, pt.dy);
+        }
+      }
+      path.close();
+      canvas.drawPath(path, landPaint);
+      canvas.drawPath(path, landBorder);
+    }
+
+    // Points réels de visibilité d'Odeh pour les 195 pays
+    for (final p in mapPoints) {
+      final lat = (p['lat'] as num?)?.toDouble();
+      final lon = (p['lon'] as num?)?.toDouble();
+      if (lat == null || lon == null) continue;
+      final pt = _proj(lat, lon, size);
+      final zone = (p['zone'] as String?) ?? 'D';
+      Color col;
+      double rad;
+      double glowOp;
+      if (zone == 'A') {
+        col = kGreen;
+        rad = 3.0;
+        glowOp = 0.35;
+      } else if (zone == 'B') {
+        col = kGold;
+        rad = 2.6;
+        glowOp = 0.28;
+      } else if (zone == 'C') {
+        col = kOrange;
+        rad = 2.2;
+        glowOp = 0.22;
+      } else {
+        col = Colors.white24;
+        rad = 1.5;
+        glowOp = 0.0;
+      }
+      if (glowOp > 0) {
+        canvas.drawCircle(
+          pt,
+          rad * 4.0,
+          Paint()
+            ..color = col.withOpacity(glowOp)
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5),
+        );
+      }
+      canvas.drawCircle(pt, rad, Paint()..color = col);
+    }
+
+    // Position de l'utilisateur (halo cyan)
+    final uPt = _proj(userLat, userLon, size);
+    canvas.drawCircle(uPt, 8, Paint()..color = kCyan.withOpacity(0.28));
+    canvas.drawCircle(uPt, 3.8, Paint()..color = kCyan);
+    canvas.drawCircle(uPt, 3.8, Paint()..style = PaintingStyle.stroke..strokeWidth = 1.2..color = Colors.white);
+
+    // Épingles dorées numérotées du Top 5 Mondial
+    for (int i = 0; i < top5.length && i < 5; i++) {
+      final c = top5[i];
+      final lat = (c['lat'] as num?)?.toDouble();
+      final lon = (c['lon'] as num?)?.toDouble();
+      if (lat == null || lon == null) continue;
+      final pt = _proj(lat, lon, size);
+      canvas.drawCircle(pt, 6.5, Paint()..color = kGold);
+      canvas.drawCircle(pt, 6.5, Paint()..style = PaintingStyle.stroke..strokeWidth = 1.2..color = const Color(0xFF07091C));
+      final tp = TextPainter(
+        text: TextSpan(
+          text: '${i + 1}',
+          style: const TextStyle(color: Color(0xFF07091C), fontSize: 8, fontWeight: FontWeight.w900),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(canvas, pt - Offset(tp.width / 2, tp.height / 2));
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant WorldVisibilityMapPainter old) =>
+      old.mapPoints != mapPoints || old.top5 != top5 || old.userLat != userLat || old.userLon != userLon;
 }
