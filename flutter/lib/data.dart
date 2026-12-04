@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
 
+import 'i18n.dart';
+
 class DialCountry {
   final String code; // ex: SN, FR, US, SA, AU
   final String name;
@@ -21,7 +23,7 @@ class DialCountry {
     this.lang = 'fr',
   ]);
 
-  String label(String uiLang) => (uiLang == 'en' && nameEn.isNotEmpty) ? nameEn : name;
+  String label(String uiLang) => (uiLang != 'fr' && nameEn.isNotEmpty) ? nameEn : name;
 
   factory DialCountry.fromJson(Map<String, dynamic> j) {
     return DialCountry(
@@ -45,9 +47,9 @@ const Set<String> kFrancophoneCountries = {
   'LB', 'CA', 'HT', 'VU',
 };
 
-bool isAnglophoneCountry(String code) => !kFrancophoneCountries.contains(code.toUpperCase());
+bool isAnglophoneCountry(String code) => nativeLangForCountry(code) != 'fr';
 
-String langForCountry(String code) => isAnglophoneCountry(code) ? 'en' : 'fr';
+String langForCountry(String code) => nativeLangForCountry(code);
 
 final Map<String, String> kCountryNamesFr = {
   'SN': 'Sénégal', 'ML': 'Mali', 'GM': 'Gambie', 'MR': 'Mauritanie', 'GN': 'Guinée',
@@ -80,8 +82,8 @@ void registerWorldCountries(List<DialCountry> list) {
 
 String localizedCountryName(String code, String fallback, String lang) {
   final c = code.toUpperCase();
-  if (lang == 'en') return kCountryNamesEn[c] ?? fallback;
-  return kCountryNamesFr[c] ?? fallback;
+  if (lang == 'fr') return kCountryNamesFr[c] ?? fallback;
+  return kCountryNamesEn[c] ?? fallback;
 }
 
 /// Liste initiale de repli (les 195 pays complets des 5 continents sont chargés dynamiquement depuis /countries)
@@ -180,12 +182,21 @@ String isoDate(DateTime d) =>
     '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
 String frDate(DateTime d, {bool weekday = false, String lang = 'fr'}) {
-  if (lang == 'en') {
-    final s = '${d.day} ${kMonthsEn[d.month - 1]} ${d.year}';
-    return weekday ? '${kDaysEn[d.weekday - 1]}, $s' : s;
+  final months = kMonthsByLang[lang] ?? kMonthsEn;
+  final days = kDaysByLang[lang] ?? kDaysEn;
+  if (lang == 'zh' || lang == 'ja') {
+    final s = '${d.year}年${months[d.month - 1]}${d.day}日';
+    return weekday ? '$s (${days[d.weekday - 1]})' : s;
   }
-  final s = '${d.day} ${kMonthsFr[d.month - 1]} ${d.year}';
-  return weekday ? '${kDaysFr[d.weekday - 1]} $s' : s;
+  if (lang == 'ko') {
+    final s = '${d.year}년 ${months[d.month - 1]} ${d.day}일';
+    return weekday ? '$s (${days[d.weekday - 1]})' : s;
+  }
+  final s = '${d.day} ${months[d.month - 1]} ${d.year}';
+  if (lang == 'fr' || lang == 'ar' || lang == 'es' || lang == 'pt' || lang == 'it') {
+    return weekday ? '${days[d.weekday - 1]} $s' : s;
+  }
+  return weekday ? '${days[d.weekday - 1]}, $s' : s;
 }
 
 double? toD(dynamic v) => (v as num?)?.toDouble();

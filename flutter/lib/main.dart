@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 
 import 'cosmic.dart';
 import 'data.dart';
+import 'i18n.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -62,8 +63,10 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   bool _langManuallyChosen = false;
   String _notifLangLabel = '';
 
-  bool get _isEn => _lang == 'en';
-  String _tr(String fr, String en) => _isEn ? en : fr;
+  bool get _isEn => _lang != 'fr';
+  String get _apiLang => _lang == 'fr' ? 'fr' : 'en';
+  String _tr(String fr, String en) => translateUi(_lang, fr, en);
+  String _tx(dynamic raw) => translateAstroText(_lang, (raw as String?) ?? '');
   String get _countryLabel => localizedCountryName(_city.countryCode, _city.country, _lang);
 
   void _setLanguage(String newLang) {
@@ -96,7 +99,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               const Icon(Icons.translate_rounded, size: 12, color: kCyan),
               const SizedBox(width: 3),
               Text(
-                _isEn ? 'EN' : 'FR',
+                _lang.toUpperCase(),
                 style: const TextStyle(color: kCyan, fontSize: 10.5, fontWeight: FontWeight.w900),
               ),
               const SizedBox(width: 1),
@@ -1036,16 +1039,25 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   }
 
   Widget _buildStageContent({required bool inPhone}) {
+    Widget child;
     switch (_stage) {
       case _AppStage.login:
-        return _buildLoginScreen(inPhone: inPhone);
+        child = _buildLoginScreen(inPhone: inPhone);
+        break;
       case _AppStage.verifyOtp:
-        return _buildVerifyOtpScreen(inPhone: inPhone);
+        child = _buildVerifyOtpScreen(inPhone: inPhone);
+        break;
       case _AppStage.locationPermission:
-        return _buildLocationPermissionScreen(inPhone: inPhone);
+        child = _buildLocationPermissionScreen(inPhone: inPhone);
+        break;
       case _AppStage.ready:
-        return _buildAppScrollContent(inPhone: inPhone);
+        child = _buildAppScrollContent(inPhone: inPhone);
+        break;
     }
+    return Directionality(
+      textDirection: isRtlLang(_lang) ? TextDirection.rtl : TextDirection.ltr,
+      child: child,
+    );
   }
 
   // ─────────────────────────── Champ de saisie uniforme (46px) ───────────────────────────
@@ -1850,9 +1862,12 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           alignment: Alignment.center,
           child: GestureDetector(
             onTap: () {}, // Empêche la fermeture au clic sur la carte
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 380),
-              child: content,
+            child: Directionality(
+              textDirection: isRtlLang(_lang) ? TextDirection.rtl : TextDirection.ltr,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 380),
+                child: content,
+              ),
             ),
           ),
         ),
@@ -1861,11 +1876,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   }
 
   Widget _buildLangPickerModalCard() {
-    const languages = [
-      ('fr', '🇫🇷', 'Français', 'FR'),
-      ('en', '🇬🇧', 'English', 'EN'),
-    ];
     return Container(
+      constraints: const BoxConstraints(maxHeight: 540),
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: const Color(0xFF101432),
@@ -1894,62 +1906,67 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             ],
           ),
           const Divider(height: 12, color: Colors.white12),
-          ...languages.map((item) {
-            final sel = _lang == item.$1;
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(14),
-                onTap: () {
-                  setState(() => _modal = _PhoneModal.none);
-                  _setLanguage(item.$1);
-                },
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(14),
-                    color: sel ? kCyan.withOpacity(0.16) : Colors.white.withOpacity(0.04),
-                    border: Border.all(color: sel ? kCyan : Colors.white12, width: sel ? 1.4 : 1),
-                  ),
-                  child: Row(
-                    children: [
-                      Text(item.$2, style: const TextStyle(fontSize: 20)),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          item.$3,
-                          style: TextStyle(
-                            color: sel ? kCyan : Colors.white,
-                            fontWeight: sel ? FontWeight.w900 : FontWeight.w600,
-                            fontSize: 14,
+          Flexible(
+            child: ListView.separated(
+              shrinkWrap: true,
+              itemCount: kSupportedLanguages.length,
+              separatorBuilder: (_, __) => const SizedBox(height: 7),
+              itemBuilder: (context, idx) {
+                final item = kSupportedLanguages[idx];
+                final sel = _lang == item.code;
+                return InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: () {
+                    setState(() => _modal = _PhoneModal.none);
+                    _setLanguage(item.code);
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(14),
+                      color: sel ? kCyan.withOpacity(0.16) : Colors.white.withOpacity(0.04),
+                      border: Border.all(color: sel ? kCyan : Colors.white12, width: sel ? 1.4 : 1),
+                    ),
+                    child: Row(
+                      children: [
+                        Text(item.flag, style: const TextStyle(fontSize: 19)),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            item.nativeName,
+                            style: TextStyle(
+                              color: sel ? kCyan : Colors.white,
+                              fontWeight: sel ? FontWeight.w900 : FontWeight.w600,
+                              fontSize: 13.5,
+                            ),
                           ),
                         ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: sel ? kCyan.withOpacity(0.22) : Colors.white.withOpacity(0.08),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          item.$4,
-                          style: TextStyle(
-                            color: sel ? kCyan : Colors.white70,
-                            fontWeight: FontWeight.w900,
-                            fontSize: 11,
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: sel ? kCyan.withOpacity(0.22) : Colors.white.withOpacity(0.08),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            item.shortCode,
+                            style: TextStyle(
+                              color: sel ? kCyan : Colors.white70,
+                              fontWeight: FontWeight.w900,
+                              fontSize: 10.5,
+                            ),
                           ),
                         ),
-                      ),
-                      if (sel) ...[
-                        const SizedBox(width: 8),
-                        const Icon(Icons.check_circle_rounded, color: kCyan, size: 18),
+                        if (sel) ...[
+                          const SizedBox(width: 8),
+                          const Icon(Icons.check_circle_rounded, color: kCyan, size: 17),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
-                ),
-              ),
-            );
-          }),
+                );
+              },
+            ),
+          ),
         ],
       ),
     );
@@ -2813,7 +2830,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                     setState(() {
                       _dialCountry = item;
                       _preferredCountryCode = item.code;
-                      _lang = item.lang.isNotEmpty ? item.lang : langForCountry(item.code);
+                      _lang = langForCountry(item.code);
+                      _langManuallyChosen = false;
                       _modal = _PhoneModal.none;
                     });
                   },
@@ -3349,7 +3367,9 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         border: Border(top: BorderSide(color: Colors.white.withOpacity(0.12))),
       ),
       padding: const EdgeInsets.only(top: 6, bottom: 6),
-      child: Column(
+      child: Directionality(
+        textDirection: isRtlLang(_lang) ? TextDirection.rtl : TextDirection.ltr,
+        child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           Row(
@@ -3392,6 +3412,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             decoration: BoxDecoration(color: Colors.white.withOpacity(0.45), borderRadius: BorderRadius.circular(4)),
           ),
         ],
+      ),
       ),
     );
   }
@@ -3605,9 +3626,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   }
 
   Widget _buildHadithMarqueeBanner() {
-    final translation = _isEn
-        ? '“Fast when you see it, and break your fast when you see it.” — Hadith'
-        : '« Jeûnez à sa vue et rompez le jeûne à sa vue. » — Hadith';
+    final translation = hadithTranslationForLang(_lang);
 
     final unit = _buildHadithTickerUnit(translation);
 
@@ -3844,7 +3863,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               ),
             ),
             Text(
-              phase,
+              _tx(phase),
               textAlign: TextAlign.center,
               style: const TextStyle(
                 fontSize: 22,
@@ -3890,7 +3909,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                     const SizedBox(width: 8),
                     Flexible(
                       child: Text(
-                        badgeText,
+                        _tx(badgeText),
                         textAlign: TextAlign.center,
                         style: TextStyle(color: badgeCol, fontWeight: FontWeight.w800, fontSize: 11.5, letterSpacing: 1.0),
                       ),
@@ -4612,9 +4631,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   Widget _buildMonthGrid(List<Map<String, dynamic>> days) {
     if (days.isEmpty) return const SizedBox.shrink();
     final firstWeekday = (days.first['weekday'] as int?) ?? 0;
-    final headers = _isEn
-        ? const ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN']
-        : const ['LUN', 'MAR', 'MER', 'JEU', 'VEN', 'SAM', 'DIM'];
+    final headers = calHeadersForLang(_lang);
 
     final cells = <Widget>[];
     for (int i = 0; i < firstWeekday; i++) {

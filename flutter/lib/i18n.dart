@@ -1,0 +1,435 @@
+/// WeerWi — Moteur d'internationalisation complet de l'interface (13 langues mondiales, 195 pays, 5 continents).
+///
+/// Dès que l'utilisateur active sa localisation ou sélectionne son pays, l'application bascule
+/// automatiquement toute son interface, son calendrier, son Hadith, ses verdicts et ses notifications
+/// dans la langue officielle du pays.
+
+class UiLangOption {
+  final String code;
+  final String flag;
+  final String nativeName;
+  final String shortCode;
+  final bool rtl;
+  const UiLangOption(this.code, this.flag, this.nativeName, this.shortCode, {this.rtl = false});
+}
+
+const List<UiLangOption> kSupportedLanguages = [
+  UiLangOption('fr', '🇫🇷', 'Français', 'FR'),
+  UiLangOption('en', '🇬🇧', 'English', 'EN'),
+  UiLangOption('ar', '🇸🇦', 'العربية', 'AR', rtl: true),
+  UiLangOption('es', '🇪🇸', 'Español', 'ES'),
+  UiLangOption('pt', '🇵🇹', 'Português', 'PT'),
+  UiLangOption('de', '🇩🇪', 'Deutsch', 'DE'),
+  UiLangOption('it', '🇮🇹', 'Italiano', 'IT'),
+  UiLangOption('tr', '🇹🇷', 'Türkçe', 'TR'),
+  UiLangOption('id', '🇮🇩', 'Bahasa Indonesia', 'ID'),
+  UiLangOption('ru', '🇷🇺', 'Русский', 'RU'),
+  UiLangOption('zh', '🇨🇳', '中文', 'ZH'),
+  UiLangOption('ja', '🇯🇵', '日本語', 'JA'),
+  UiLangOption('ko', '🇰🇷', '한국어', 'KO'),
+];
+
+bool isRtlLang(String lang) => lang == 'ar';
+
+const Map<String, String> kCountryNativeLang = {
+  // Français
+  'SN': 'fr', 'ML': 'fr', 'GN': 'fr', 'CI': 'fr', 'BF': 'fr', 'NE': 'fr', 'TG': 'fr', 'BJ': 'fr',
+  'TD': 'fr', 'CM': 'fr', 'CF': 'fr', 'GA': 'fr', 'CG': 'fr', 'CD': 'fr', 'MG': 'fr', 'KM': 'fr',
+  'DJ': 'fr', 'BI': 'fr', 'RW': 'fr', 'SC': 'fr', 'FR': 'fr', 'BE': 'fr', 'LU': 'fr', 'CH': 'fr',
+  'MC': 'fr', 'HT': 'fr', 'VU': 'fr',
+  // Arabe
+  'SA': 'ar', 'AE': 'ar', 'QA': 'ar', 'KW': 'ar', 'BH': 'ar', 'OM': 'ar', 'YE': 'ar', 'JO': 'ar',
+  'IQ': 'ar', 'SY': 'ar', 'LB': 'ar', 'PS': 'ar', 'EG': 'ar', 'SD': 'ar', 'LY': 'ar', 'TN': 'ar',
+  'DZ': 'ar', 'MA': 'ar', 'MR': 'ar', 'SO': 'ar',
+  // Espagnol
+  'ES': 'es', 'MX': 'es', 'GT': 'es', 'HN': 'es', 'SV': 'es', 'NI': 'es', 'CR': 'es', 'PA': 'es',
+  'CU': 'es', 'DO': 'es', 'CO': 'es', 'VE': 'es', 'EC': 'es', 'PE': 'es', 'BO': 'es', 'PY': 'es',
+  'UY': 'es', 'AR': 'es', 'CL': 'es', 'GQ': 'es', 'AD': 'es',
+  // Portugais
+  'BR': 'pt', 'PT': 'pt', 'AO': 'pt', 'MZ': 'pt', 'CV': 'pt', 'GW': 'pt', 'ST': 'pt', 'TL': 'pt',
+  // Allemand
+  'DE': 'de', 'AT': 'de', 'LI': 'de',
+  // Italien
+  'IT': 'it', 'SM': 'it',
+  // Turc
+  'TR': 'tr', 'AZ': 'tr',
+  // Indonésien / Malais
+  'ID': 'id', 'MY': 'id', 'BN': 'id',
+  // Russe
+  'RU': 'ru', 'BY': 'ru', 'KZ': 'ru', 'KG': 'ru', 'TJ': 'ru', 'TM': 'ru', 'UZ': 'ru',
+  // Chinois
+  'CN': 'zh', 'TW': 'zh',
+  // Japonais
+  'JP': 'ja',
+  // Coréen
+  'KR': 'ko', 'KP': 'ko',
+};
+
+String nativeLangForCountry(String code) {
+  return kCountryNativeLang[code.trim().toUpperCase()] ?? 'en';
+}
+
+String hadithTranslationForLang(String lang) {
+  const map = {
+    'fr': '« Jeûnez à sa vue et rompez le jeûne à sa vue. » — Hadith',
+    'en': '“Fast when you see it, and break your fast when you see it.” — Hadith',
+    'ar': 'رواه البخاري ومسلم — حديث شريف',
+    'es': '«Ayunad al verlo y romped el ayuno al verlo.» — Hadiz',
+    'pt': '«Jejuai ao vê-lo e quebrei o jejum ao vê-lo.» — Hadith',
+    'de': '„Fastet bei seiner Sichtung und brecht das Fasten bei seiner Sichtung.“ — Hadith',
+    'it': '«Digiunate alla sua visione e interrompete il digiuno alla sua visione.» — Hadith',
+    'tr': '«Hilali görünce oruç tutun, tekrar görünce iftar edin.» — Hadis-i Şerif',
+    'id': '“Berpuasalah karena melihat hilal dan berbukalah karena melihatnya.” — Hadis',
+    'ru': '«Поститесь, увидев его, и разговляйтесь, увидев его.» — Хадис',
+    'zh': '“见新月而斋，见新月而开斋。” — 圣训',
+    'ja': '「新月を見て断食を始め、新月を見て断食を終えよ。」— ハディース',
+    'ko': '“초승달을 보고 단식을 시작하고, 초승달을 보고 단식을 마치라.” — 하디스',
+  };
+  return map[lang] ?? map['en']!;
+}
+
+const Map<String, List<String>> kMonthsByLang = {
+  'fr': ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'],
+  'en': ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'],
+  'ar': ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'],
+  'es': ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'],
+  'pt': ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'],
+  'de': ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'],
+  'it': ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'],
+  'tr': ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'],
+  'id': ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'],
+  'ru': ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'],
+  'zh': ['1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月', '11月', '12月'],
+  'ja': ['1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月', '11月', '12月'],
+  'ko': ['1월', '2월', '3월', '4월', '5월', '6월', '7월', '8월', '9월', '10월', '11월', '12월'],
+};
+
+const Map<String, List<String>> kDaysByLang = {
+  'fr': ['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche'],
+  'en': ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'],
+  'ar': ['الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت', 'الأحد'],
+  'es': ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'],
+  'pt': ['segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado', 'domingo'],
+  'de': ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'],
+  'it': ['lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato', 'domenica'],
+  'tr': ['Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi', 'Pazar'],
+  'id': ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'],
+  'ru': ['Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота', 'Воскресенье'],
+  'zh': ['星期一', '星期二', '星期三', '星期四', '星期五', '星期六', '星期日'],
+  'ja': ['月曜日', '火曜日', '水曜日', '木曜日', '金曜日', '土曜日', '日曜日'],
+  'ko': ['월요일', '화요일', '수요일', '목요일', '금요일', '토요일', '일요일'],
+};
+
+const Map<String, List<String>> kCalHeadersByLang = {
+  'fr': ['LUN', 'MAR', 'MER', 'JEU', 'VEN', 'SAM', 'DIM'],
+  'en': ['MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN'],
+  'ar': ['إث', 'ثل', 'أر', 'خم', 'جم', 'سب', 'أح'],
+  'es': ['LUN', 'MAR', 'MIÉ', 'JUE', 'VIE', 'SÁB', 'DOM'],
+  'pt': ['SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SÁB', 'DOM'],
+  'de': ['MO', 'DI', 'MI', 'DO', 'FR', 'SA', 'SO'],
+  'it': ['LUN', 'MAR', 'MER', 'GIO', 'VEN', 'SAB', 'DOM'],
+  'tr': ['PZT', 'SAL', 'ÇAR', 'PER', 'CUM', 'CMT', 'PAZ'],
+  'id': ['SEN', 'SEL', 'RAB', 'KAM', 'JUM', 'SAB', 'MIN'],
+  'ru': ['ПН', 'ВТ', 'СР', 'ЧТ', 'ПТ', 'СБ', 'ВС'],
+  'zh': ['一', '二', '三', '四', '五', '六', '日'],
+  'ja': ['月', '火', '水', '木', '金', '土', '日'],
+  'ko': ['월', '화', '수', '목', '금', '토', '일'],
+};
+
+List<String> calHeadersForLang(String lang) => kCalHeadersByLang[lang] ?? kCalHeadersByLang['en']!;
+
+/// Dictionnaire compact orienté par clé anglaise -> {lang: traduction}
+const Map<String, Map<String, String>> _kDict = {
+  // Navigation & En-tête
+  'Tonight': {'ar': 'الليلة', 'es': 'Esta noche', 'pt': 'Hoje à noite', 'de': 'Heute', 'it': 'Stasera', 'tr': 'Bu Gece', 'id': 'Malam Ini', 'ru': 'Сегодня', 'zh': '今晚', 'ja': '今夜', 'ko': '오늘 밤'},
+  'Calendar': {'ar': 'التقويم', 'es': 'Calendario', 'pt': 'Calendário', 'de': 'Kalender', 'it': 'Calendario', 'tr': 'Takvim', 'id': 'Kalender', 'ru': 'Календарь', 'zh': '日历', 'ja': 'カレンダー', 'ko': '달력'},
+  'Regions': {'ar': 'المناطق', 'es': 'Regiones', 'pt': 'Regiões', 'de': 'Regionen', 'it': 'Regioni', 'tr': 'Bölgeler', 'id': 'Wilayah', 'ru': 'Регионы', 'zh': '地区', 'ja': '地域', 'ko': '지역'},
+  'Tonight • Observatory': {'ar': 'الليلة • المرصد', 'es': 'Esta noche • Observatorio', 'pt': 'Hoje • Observatório', 'de': 'Heute • Observatorium', 'it': 'Stasera • Osservatorio', 'tr': 'Bu Gece • Gözlemevi', 'id': 'Malam Ini • Observatorium', 'ru': 'Сегодня • Обсерватория', 'zh': '今晚 • 天文台', 'ja': '今夜 • 天文台', 'ko': '오늘 밤 • 천문대'},
+  'Monthly Calendar': {'ar': 'التقويم الشهري', 'es': 'Calendario mensual', 'pt': 'Calendário mensal', 'de': 'Monatskalender', 'it': 'Calendario mensile', 'tr': 'Aylık Takvim', 'id': 'Kalender Bulanan', 'ru': 'Месячный календарь', 'zh': '月历', 'ja': '月間カレンダー', 'ko': '월간 달력'},
+  'Sign In': {'ar': 'تسجيل الدخول', 'es': 'Iniciar sesión', 'pt': 'Entrar', 'de': 'Anmelden', 'it': 'Accedi', 'tr': 'Giriş Yap', 'id': 'Masuk', 'ru': 'Войти', 'zh': '登录', 'ja': 'ログイン', 'ko': '로그인'},
+  'Create Account': {'ar': 'إنشاء حساب', 'es': 'Crear cuenta', 'pt': 'Criar conta', 'de': 'Konto erstellen', 'it': 'Crea account', 'tr': 'Hesap Oluştur', 'id': 'Buat Akun', 'ru': 'Регистрация', 'zh': '创建账户', 'ja': 'アカウント作成', 'ko': '계정 만들기'},
+  'Select language': {'ar': 'اختر اللغة', 'es': 'Elegir idioma', 'pt': 'Escolher idioma', 'de': 'Sprache wählen', 'it': 'Scegli lingua', 'tr': 'Dil seçin', 'id': 'Pilih bahasa', 'ru': 'Выбрать язык', 'zh': '选择语言', 'ja': '言語を選択', 'ko': '언어 선택'},
+  'Select Language': {'ar': 'اختر اللغة', 'es': 'Seleccionar idioma', 'pt': 'Selecionar idioma', 'de': 'Sprache wählen', 'it': 'Seleziona lingua', 'tr': 'Dil Seçin', 'id': 'Pilih Bahasa', 'ru': 'Выбор языка', 'zh': '选择语言', 'ja': '言語を選択', 'ko': '언어 선택'},
+  'My Profile': {'ar': 'ملفي الشخصي', 'es': 'Mi perfil', 'pt': 'Meu perfil', 'de': 'Mein Profil', 'it': 'Il mio profilo', 'tr': 'Profilim', 'id': 'Profil Saya', 'ru': 'Мой профиль', 'zh': '我的资料', 'ja': 'プロフィール', 'ko': '내 프로필'},
+  'Virtual Mobile Phone • WeerWi': {'ar': 'هاتف افتراضي • WeerWi', 'es': 'Teléfono virtual • WeerWi', 'pt': 'Celular virtual • WeerWi', 'de': 'Virtuelles Handy • WeerWi', 'it': 'Telefono virtuale • WeerWi', 'tr': 'Sanal Telefon • WeerWi', 'id': 'Ponsel Virtual • WeerWi', 'ru': 'Виртуальный телефон • WeerWi', 'zh': '虚拟手机 • WeerWi', 'ja': '仮想モバイル • WeerWi', 'ko': '가상 모바일 • WeerWi'},
+  'Widescreen Observatory Mode': {'ar': 'وضع المرصد بشاشة كاملة', 'es': 'Modo Observatorio Pantalla Completa', 'pt': 'Modo Observatório Tela Cheia', 'de': 'Vollbild-Observatorium', 'it': 'Modalità Osservatorio Ampio', 'tr': 'Geniş Ekran Gözlemevi', 'id': 'Mode Observatorium Layar Penuh', 'ru': 'Полноэкранный режим', 'zh': '全屏天文台模式', 'ja': 'ワイド画面モード', 'ko': '와이드 천문대 모드'},
+  'Full Screen': {'ar': 'ملء الشاشة', 'es': 'Pantalla completa', 'pt': 'Tela cheia', 'de': 'Vollbild', 'it': 'Schermo intero', 'tr': 'Tam Ekran', 'id': 'Layar Penuh', 'ru': 'На весь экран', 'zh': '全屏', 'ja': '全画面', 'ko': '전체 화면'},
+  'Virtual Phone': {'ar': 'هاتف افتراضي', 'es': 'Teléfono virtual', 'pt': 'Celular virtual', 'de': 'Virtuelles Handy', 'it': 'Telefono virtuale', 'tr': 'Sanal Telefon', 'id': 'Ponsel Virtual', 'ru': 'Смартфон', 'zh': '虚拟手机', 'ja': '仮想スマホ', 'ko': '가상 폰'},
+  'Scientific Lunar Crescent Observatory': {'ar': 'المرصد العلمي لرصد الهلال القمري', 'es': 'Observatorio Científico del Creciente Lunar', 'pt': 'Observatório Científico do Crescente Lunar', 'de': 'Wissenschaftliches Mondsichel-Observatorium', 'it': 'Osservatorio Scientifico della Falce Lunare', 'tr': 'Bilimsel Hilal Gözlemevi', 'id': 'Observatorium Ilmiah Rukyatul Hilal', 'ru': 'Научная обсерватория лунного серпа', 'zh': '科学新月天文台', 'ja': '科学的三日月天文台', 'ko': '과학 초승달 천문대'},
+
+  // Connexion, Inscription, OTP & GPS
+  'First Name': {'ar': 'الاسم الأول', 'es': 'Nombre', 'pt': 'Nome', 'de': 'Vorname', 'it': 'Nome', 'tr': 'Ad', 'id': 'Nama Depan', 'ru': 'Имя', 'zh': '名', 'ja': '名', 'ko': '이름'},
+  'Last Name': {'ar': 'اسم العائلة', 'es': 'Apellido', 'pt': 'Sobrenome', 'de': 'Nachname', 'it': 'Cognome', 'tr': 'Soyad', 'id': 'Nama Belakang', 'ru': 'Фамилия', 'zh': '姓', 'ja': '姓', 'ko': '성'},
+  'By Phone': {'ar': 'بالهاتف', 'es': 'Por teléfono', 'pt': 'Por telefone', 'de': 'Per Telefon', 'it': 'Per telefono', 'tr': 'Telefonla', 'id': 'Lewat Telepon', 'ru': 'По телефону', 'zh': '手机号', 'ja': '電話番号', 'ko': '전화번호'},
+  'By Email': {'ar': 'بالبريد', 'es': 'Por correo', 'pt': 'Por e-mail', 'de': 'Per E-Mail', 'it': 'Per email', 'tr': 'E-posta ile', 'id': 'Lewat Email', 'ru': 'По эл. почте', 'zh': '邮箱', 'ja': 'メール', 'ko': '이메일'},
+  'Email address (example@email.com)': {'ar': 'البريد الإلكتروني (example@email.com)', 'es': 'Correo electrónico (ejemplo@email.com)', 'pt': 'E-mail (exemplo@email.com)', 'de': 'E-Mail-Adresse (beispiel@email.com)', 'it': 'Indirizzo email (esempio@email.com)', 'tr': 'E-posta adresi (ornek@email.com)', 'id': 'Alamat email (contoh@email.com)', 'ru': 'Эл. почта (example@email.com)', 'zh': '电子邮箱 (example@email.com)', 'ja': 'メールアドレス (example@email.com)', 'ko': '이메일 주소 (example@email.com)'},
+  'Create a password': {'ar': 'أنشئ كلمة مرور', 'es': 'Crea una contraseña', 'pt': 'Crie uma senha', 'de': 'Passwort erstellen', 'it': 'Crea una password', 'tr': 'Şifre oluştur', 'id': 'Buat kata sandi', 'ru': 'Придумайте пароль', 'zh': '创建密码', 'ja': 'パスワードを作成', 'ko': '비밀번호 생성'},
+  'Password': {'ar': 'كلمة المرور', 'es': 'Contraseña', 'pt': 'Senha', 'de': 'Passwort', 'it': 'Password', 'tr': 'Şifre', 'id': 'Kata sandi', 'ru': 'Пароль', 'zh': '密码', 'ja': 'パスワード', 'ko': '비밀번호'},
+  'Create Account & Receive Code': {'ar': 'إنشاء الحساب واستلام الرمز', 'es': 'Crear cuenta y recibir código', 'pt': 'Criar conta e receber código', 'de': 'Konto erstellen & Code erhalten', 'it': 'Crea account e ricevi codice', 'tr': 'Hesap Oluştur ve Kod Al', 'id': 'Buat Akun & Terima Kode', 'ru': 'Создать аккаунт и получить код', 'zh': '创建账户并接收验证码', 'ja': 'アカウント作成とコード受信', 'ko': '계정 만들기 및 코드 받기'},
+  'OR': {'ar': 'أو', 'es': 'O', 'pt': 'OU', 'de': 'ODER', 'it': 'OPPURE', 'tr': 'VEYA', 'id': 'ATAU', 'ru': 'ИЛИ', 'zh': '或', 'ja': 'または', 'ko': '또는'},
+  'Continue with Apple': {'ar': 'المتابعة باستخدام Apple', 'es': 'Continuar con Apple', 'pt': 'Continuar com a Apple', 'de': 'Mit Apple fortfahren', 'it': 'Continua con Apple', 'tr': 'Apple ile devam et', 'id': 'Lanjutkan dengan Apple', 'ru': 'Продолжить с Apple', 'zh': '通过 Apple 继续', 'ja': 'Appleで続ける', 'ko': 'Apple로 계속하기'},
+  'Continue without creating an account': {'ar': 'المتابعة بدون إنشاء حساب', 'es': 'Continuar sin crear una cuenta', 'pt': 'Continuar sem criar uma conta', 'de': 'Ohne Konto fortfahren', 'it': 'Continua senza creare un account', 'tr': 'Hesap oluşturmadan devam et', 'id': 'Lanjutkan tanpa membuat akun', 'ru': 'Продолжить без регистрации', 'zh': '无需创建账户继续', 'ja': 'アカウントなしで続ける', 'ko': '계정 없이 계속하기'},
+  'Allow Your Location': {'ar': 'السماح بتحديد موقعك', 'es': 'Permitir tu ubicación', 'pt': 'Permitir sua localização', 'de': 'Standort erlauben', 'it': 'Consenti posizione', 'tr': 'Konumunuza İzin Verin', 'id': 'Izinkan Lokasi Anda', 'ru': 'Разрешите доступ к геолокации', 'zh': '允许获取您的位置', 'ja': '位置情報の許可', 'ko': '위치 정보 허용'},
+  'WeerWi uses your GPS position to automatically configure the lunar observatory for your locality and display only the regions of your country.': {
+    'ar': 'يستخدم WeerWi موقعك الجغرافي لضبط المرصد القمري تلقائياً على مدينتك وعرض مناطق بلدك بلغتك.',
+    'es': 'WeerWi usa tu posición GPS para configurar automáticamente el observatorio lunar en tu localidad y mostrar las regiones de tu país.',
+    'pt': 'O WeerWi usa sua posição GPS para configurar automaticamente o observatório lunar na sua localidade e exibir as regiões do seu país.',
+    'de': 'WeerWi nutzt Ihre GPS-Position, um das Mondobservatorium automatisch für Ihren Ort einzurichten und die Regionen Ihres Landes anzuzeigen.',
+    'it': 'WeerWi utilizza la tua posizione GPS per configurare automaticamente l’osservatorio lunare e mostrare le regioni del tuo paese.',
+    'tr': 'WeerWi, ay gözlemevini konumunuza göre otomatik ayarlamak ve ülkenizin bölgelerini göstermek için GPS konumunuzu kullanır.',
+    'id': 'WeerWi menggunakan posisi GPS Anda untuk mengatur observatorium hilal secara otomatis sesuai lokasi dan wilayah negara Anda.',
+    'ru': 'WeerWi использует вашу геолокацию для автоматической настройки обсерватории и отображения регионов вашей страны.',
+    'zh': 'WeerWi 使用您的 GPS 位置自动配置本地新月天文台，并仅显示您所在国家的地区。',
+    'ja': 'WeerWiはGPS位置情報を使用して、現在地に合わせて天文台と国の地域を自動設定します。',
+    'ko': 'WeerWi는 GPS 위치를 사용하여 현재 지역에 맞게 천문대를 자동 설정하고 해당 국가의 지역을 표시합니다.',
+  },
+  'Detecting GPS location…': {'ar': 'جاري تحديد موقع GPS…', 'es': 'Detectando ubicación GPS…', 'pt': 'Detectando localização GPS…', 'de': 'GPS-Standort wird ermittelt…', 'it': 'Rilevamento GPS in corso…', 'tr': 'GPS konumu algılanıyor…', 'id': 'Mendeteksi lokasi GPS…', 'ru': 'Определение GPS…', 'zh': '正在定位 GPS…', 'ja': 'GPS位置を取得中…', 'ko': 'GPS 위치 감지 중…'},
+  'Allow GPS Location': {'ar': 'السماح بموقع GPS', 'es': 'Permitir ubicación GPS', 'pt': 'Permitir localização GPS', 'de': 'GPS-Standort erlauben', 'it': 'Consenti posizione GPS', 'tr': 'GPS Konumuna İzin Ver', 'id': 'Izinkan Lokasi GPS', 'ru': 'Разрешить GPS', 'zh': '允许 GPS 定位', 'ja': 'GPS位置を許可', 'ko': 'GPS 위치 허용'},
+  '← Back to Sign In': {'ar': '→ العودة لتسجيل الدخول', 'es': '← Volver a iniciar sesión', 'pt': '← Voltar ao login', 'de': '← Zurück zur Anmeldung', 'it': '← Torna all’accesso', 'tr': '← Giriş ekranına dön', 'id': '← Kembali ke Masuk', 'ru': '← Назад ко входу', 'zh': '← 返回登录', 'ja': '← ログインに戻る', 'ko': '← 로그인으로 돌아가기'},
+  'WeerWi • Now': {'ar': 'WeerWi • الآن', 'es': 'WeerWi • Ahora', 'pt': 'WeerWi • Agora', 'de': 'WeerWi • Jetzt', 'it': 'WeerWi • Ora', 'tr': 'WeerWi • Şimdi', 'id': 'WeerWi • Sekarang', 'ru': 'WeerWi • Сейчас', 'zh': 'WeerWi • 刚刚', 'ja': 'WeerWi • たった今', 'ko': 'WeerWi • 지금'},
+
+  // Barre régions, Recherche & Explorateur
+  'REGIONS IN YOUR COUNTRY': {'ar': 'مناطق بلدك', 'es': 'REGIONES DE TU PAÍS', 'pt': 'REGIÕES DO SEU PAÍS', 'de': 'REGIONEN IHRES LANDES', 'it': 'REGIONI DEL TUO PAESE', 'tr': 'ÜLKENİZDEKİ BÖLGELER', 'id': 'WILAYAH DI NEGARA ANDA', 'ru': 'РЕГИОНЫ ВАШЕЙ СТРАНЫ', 'zh': '您所在国家的地区', 'ja': 'お住まいの国の地域', 'ko': '국가별 지역'},
+  'Search any village, district, commune…': {'ar': 'ابحث عن قرية أو حي أو مدينة…', 'es': 'Buscar pueblo, barrio o municipio…', 'pt': 'Pesquisar vila, bairro ou município…', 'de': 'Dorf, Bezirk oder Gemeinde suchen…', 'it': 'Cerca villaggio, quartiere o comune…', 'tr': 'Köy, mahalle veya ilçe ara…', 'id': 'Cari desa, kecamatan, atau kota…', 'ru': 'Поиск города, района или села…', 'zh': '搜索村庄、街区或城市…', 'ja': '都市・地区・村を検索…', 'ko': '마을, 구역 또는 도시 검색…'},
+  'Search any village, district or commune': {'ar': 'البحث عن قرية أو حي أو بلدية', 'es': 'Buscar pueblo, barrio o municipio', 'pt': 'Pesquisar vila, bairro ou município', 'de': 'Dorf, Bezirk oder Gemeinde suchen', 'it': 'Cerca villaggio, quartiere o comune', 'tr': 'Köy, mahalle veya ilçe ara', 'id': 'Cari desa, kelurahan, atau kota', 'ru': 'Поиск населённого пункта', 'zh': '搜索村庄、街区或城市', 'ja': '地域・市区町村を検索', 'ko': '마을, 구역 또는 도시 검색'},
+  'Villages': {'ar': 'قرى وأحياء', 'es': 'Pueblos', 'pt': 'Vilas', 'de': 'Orte', 'it': 'Località', 'tr': 'Yerler', 'id': 'Desa', 'ru': 'Места', 'zh': '城镇', 'ja': '地域', 'ko': '지역'},
+  'Districts': {'ar': 'أحياء', 'es': 'Barrios', 'pt': 'Bairros', 'de': 'Bezirke', 'it': 'Quartieri', 'tr': 'Mahalleler', 'id': 'Distrik', 'ru': 'Районы', 'zh': '街区', 'ja': '地区', 'ko': '구역'},
+  'Communes': {'ar': 'بلديات', 'es': 'Municipios', 'pt': 'Municípios', 'de': 'Gemeinden', 'it': 'Comuni', 'tr': 'İlçeler', 'id': 'Kecamatan', 'ru': 'Округа', 'zh': '市镇', 'ja': '自治体', 'ko': '자치구'},
+  'All': {'ar': 'الكل', 'es': 'Todos', 'pt': 'Todos', 'de': 'Alle', 'it': 'Tutti', 'tr': 'Tümü', 'id': 'Semua', 'ru': 'Все', 'zh': '全部', 'ja': 'すべて', 'ko': '전체'},
+  'Check': {'ar': 'احسب', 'es': 'Calcular', 'pt': 'Calcular', 'de': 'Prüfen', 'it': 'Calcola', 'tr': 'Hesapla', 'id': 'Cek', 'ru': 'Проверить', 'zh': '计算', 'ja': '計算', 'ko': '확인'},
+  'Open in Observatory': {'ar': 'فتح في المرصد', 'es': 'Abrir en el Observatorio', 'pt': 'Abrir no Observatório', 'de': 'Im Observatorium öffnen', 'it': 'Apri nell’Osservatorio', 'tr': 'Gözlemevinde Aç', 'id': 'Buka di Observatorium', 'ru': 'Открыть в обсерватории', 'zh': '在天文台中打开', 'ja': '天文台で開く', 'ko': '천문대에서 열기'},
+  'No locality found for this search.': {'ar': 'لم يتم العثور على نتائج لهذا البحث.', 'es': 'No se encontró ninguna localidad.', 'pt': 'Nenhuma localidade encontrada.', 'de': 'Kein Ort gefunden.', 'it': 'Nessuna località trovata.', 'tr': 'Bu arama için yer bulunamadı.', 'id': 'Lokasi tidak ditemukan.', 'ru': 'Населённый пункт не найден.', 'zh': '未找到相关地点。', 'ja': '該当する地域が見つかりません。', 'ko': '검색 결과가 없습니다.'},
+  'Discovering & calculating districts and villages live…': {'ar': 'جاري اكتشاف وحساب الأحياء والقرى مباشرة…', 'es': 'Descubriendo y calculando barrios y pueblos en directo…', 'pt': 'Descobrindo e calculando bairros e vilas ao vivo…', 'de': 'Bezirke und Orte werden live berechnet…', 'it': 'Ricerca e calcolo di quartieri e paesi in diretta…', 'tr': 'Mahalle ve köyler canlı hesaplanıyor…', 'id': 'Mencari & menghitung desa dan distrik langsung…', 'ru': 'Поиск и расчёт районов и сёл…', 'zh': '正在实时检索并计算地区与城镇…', 'ja': '地区・市区町村をリアルタイム計算中…', 'ko': '지역 및 마을 실시간 계산 중…'},
+  'Filter a village, district or commune…': {'ar': 'تصفية قرية أو حي أو بلدية…', 'es': 'Filtrar pueblo, barrio o municipio…', 'pt': 'Filtrar vila, bairro ou município…', 'de': 'Ort oder Bezirk filtern…', 'it': 'Filtra villaggio o quartiere…', 'tr': 'Köy veya mahalle filtrele…', 'id': 'Filter desa atau distrik…', 'ru': 'Фильтр населённых пунктов…', 'zh': '筛选村庄或街区…', 'ja': '地域名で絞り込み…', 'ko': '마을 또는 구역 필터…'},
+  'Search all villages nationwide': {'ar': 'البحث في جميع قرى البلد', 'es': 'Buscar todos los pueblos del país', 'pt': 'Pesquisar todas as vilas do país', 'de': 'Alle Orte landesweit suchen', 'it': 'Cerca tutti i paesi nel paese', 'tr': 'Ülke genelinde ara', 'id': 'Cari semua desa di seluruh negeri', 'ru': 'Поиск по всей стране', 'zh': '搜索全国所有城镇', 'ja': '全国の地域を検索', 'ko': '전국 모든 지역 검색'},
+  'Villages & districts': {'ar': 'القرى والأحياء', 'es': 'Pueblos y barrios', 'pt': 'Vilas e bairros', 'de': 'Orte & Bezirke', 'it': 'Paesi e quartieri', 'tr': 'Köyler ve mahalleler', 'id': 'Desa & distrik', 'ru': 'Города и районы', 'zh': '城镇与街区', 'ja': '市区町村・地区', 'ko': '마을 및 구역'},
+
+  // Profil & Modales
+  'Connected Account': {'ar': 'الحساب المتصل', 'es': 'Cuenta conectada', 'pt': 'Conta conectada', 'de': 'Verbundenes Konto', 'it': 'Account connesso', 'tr': 'Bağlı Hesap', 'id': 'Akun Terhubung', 'ru': 'Аккаунт подключён', 'zh': '已登录账户', 'ja': 'ログイン中のアカウント', 'ko': '연결된 계정'},
+  'GPS Zone': {'ar': 'منطقة GPS', 'es': 'Zona GPS', 'pt': 'Zona GPS', 'de': 'GPS-Zone', 'it': 'Zona GPS', 'tr': 'GPS Bölgesi', 'id': 'Zona GPS', 'ru': 'Зона GPS', 'zh': 'GPS 区域', 'ja': 'GPSエリア', 'ko': 'GPS 지역'},
+  'Subscriber Push Notifications': {'ar': 'إشعارات المشتركين التلقائية', 'es': 'Notificaciones Push', 'pt': 'Notificações Push', 'de': 'Push-Benachrichtigungen', 'it': 'Notifiche Push', 'tr': 'Anlık Bildirimler', 'id': 'Notifikasi Push', 'ru': 'Push-уведомления', 'zh': '订阅推送通知', 'ja': 'プッシュ通知', 'ko': '구독자 푸시 알림'},
+  'Global Top 5, Hilal, Weather, White Days': {'ar': 'أفضل 5 دول، الهلال، الطقس، الأيام البيض', 'es': 'Top 5 mundial, Hilal, Clima, Días Blancos', 'pt': 'Top 5 mundial, Hilal, Clima, Dias Brancos', 'de': 'Top 5 weltweit, Hilal, Wetter, Weiße Tage', 'it': 'Top 5 mondiale, Hilal, Meteo, Giorni Bianchi', 'tr': 'Dünya İlk 5, Hilal, Hava, Beyaz Günler', 'id': 'Top 5 Dunia, Hilal, Cuaca, Ayyamul Bidh', 'ru': 'Топ-5, Хиляль, Погода, Белые дни', 'zh': '全球前五、新月、天气、白日斋', 'ja': '世界トップ5・新月・天気・満月', 'ko': '글로벌 톱5, 초승달, 날씨, 보름달'},
+  'Country Weather Alerts': {'ar': 'تنبيهات الطقس حسب البلد', 'es': 'Alertas Meteorológicas por País', 'pt': 'Alertas Meteorológicos por País', 'de': 'Wetterwarnungen nach Land', 'it': 'Allerte Meteo per Paese', 'tr': 'Ülkeye Göre Hava Uyarıları', 'id': 'Peringatan Cuaca Negara', 'ru': 'Погодные уведомления по стране', 'zh': '国家天气预警', 'ja': '国別気象アラート', 'ko': '국가별 기상 알림'},
+  'Refresh GPS': {'ar': 'تحديث GPS', 'es': 'Actualizar GPS', 'pt': 'Atualizar GPS', 'de': 'GPS aktualisieren', 'it': 'Aggiorna GPS', 'tr': 'GPS Yenile', 'id': 'Perbarui GPS', 'ru': 'Обновить GPS', 'zh': '刷新 GPS', 'ja': 'GPS更新', 'ko': 'GPS 새로고침'},
+  'PDF Bulletin': {'ar': 'نشرة PDF', 'es': 'Boletín PDF', 'pt': 'Boletim PDF', 'de': 'PDF-Bulletin', 'it': 'Bollettino PDF', 'tr': 'PDF Bülteni', 'id': 'Buletin PDF', 'ru': 'PDF-бюллетень', 'zh': 'PDF 公报', 'ja': 'PDFレポート', 'ko': 'PDF 보고서'},
+  'Close': {'ar': 'إغلاق', 'es': 'Cerrar', 'pt': 'Fechar', 'de': 'Schließen', 'it': 'Chiudi', 'tr': 'Kapat', 'id': 'Tutup', 'ru': 'Закрыть', 'zh': '关闭', 'ja': '閉じる', 'ko': '닫기'},
+  'Sign Out': {'ar': 'تسجيل الخروج', 'es': 'Cerrar sesión', 'pt': 'Sair', 'de': 'Abmelden', 'it': 'Disconnetti', 'tr': 'Çıkış Yap', 'id': 'Keluar', 'ru': 'Выйти', 'zh': '退出登录', 'ja': 'ログアウト', 'ko': '로그아웃'},
+  'World': {'ar': 'العالم', 'es': 'Mundo', 'pt': 'Mundo', 'de': 'Welt', 'it': 'Mondo', 'tr': 'Dünya', 'id': 'Dunia', 'ru': 'Мир', 'zh': '全球', 'ja': '世界', 'ko': '전 세계'},
+  'Africa': {'ar': 'أفريقيا', 'es': 'África', 'pt': 'África', 'de': 'Afrika', 'it': 'Africa', 'tr': 'Afrika', 'id': 'Afrika', 'ru': 'Африка', 'zh': '非洲', 'ja': 'アフリカ', 'ko': '아프리카'},
+  'Asia': {'ar': 'آسيا', 'es': 'Asia', 'pt': 'Ásia', 'de': 'Asien', 'it': 'Asia', 'tr': 'Asya', 'id': 'Asia', 'ru': 'Азия', 'zh': '亚洲', 'ja': 'アジア', 'ko': '아시아'},
+  'Americas': {'ar': 'الأمريكتان', 'es': 'América', 'pt': 'Américas', 'de': 'Amerika', 'it': 'Americhe', 'tr': 'Amerika', 'id': 'Amerika', 'ru': 'Америка', 'zh': '美洲', 'ja': 'アメリカ', 'ko': '아메리카'},
+  'Oceania': {'ar': 'أوقيانوسيا', 'es': 'Oceanía', 'pt': 'Oceania', 'de': 'Ozeanien', 'it': 'Oceania', 'tr': 'Okyanusya', 'id': 'Oseania', 'ru': 'Океания', 'zh': '大洋洲', 'ja': 'オセアニア', 'ko': '오세아니아'},
+  'Search country or dial code (+1, +44…)': {'ar': 'ابحث عن دولة أو رمز اتصال (+966، +1…)', 'es': 'Buscar país o código (+34, +52…)', 'pt': 'Pesquisar país ou código (+55, +351…)', 'de': 'Land oder Vorwahl suchen (+49, +1…)', 'it': 'Cerca paese o prefisso (+39, +1…)', 'tr': 'Ülke veya telefon kodu ara (+90…)', 'id': 'Cari negara atau kode (+62, +60…)', 'ru': 'Поиск страны или кода (+7…)', 'zh': '搜索国家或区号 (+86, +1…)', 'ja': '国名または国番号を検索 (+81…)', 'ko': '국가 또는 국가번호 검색 (+82…)'},
+
+  // Onglet Ce soir (Observatoire)
+  'Today': {'ar': 'اليوم', 'es': 'Hoy', 'pt': 'Hoje', 'de': 'Heute', 'it': 'Oggi', 'tr': 'Bugün', 'id': 'Hari Ini', 'ru': 'Сегодня', 'zh': '今天', 'ja': '今日', 'ko': '오늘'},
+  'Scanning the sky…': {'ar': 'جاري مسح السماء…', 'es': 'Escaneando el cielo…', 'pt': 'Analisando o céu…', 'de': 'Himmel wird analysiert…', 'it': 'Analisi del cielo…', 'tr': 'Gökyüzü taranıyor…', 'id': 'Memindai langit…', 'ru': 'Сканирование неба…', 'zh': '正在扫描天空…', 'ja': '空を解析中…', 'ko': '하늘 분석 중…'},
+  'ANALYZING': {'ar': 'جاري التحليل', 'es': 'ANALIZANDO', 'pt': 'ANALISANDO', 'de': 'ANALYSE', 'it': 'ANALISI', 'tr': 'ANALİZ EDİLİYOR', 'id': 'MENGANALISIS', 'ru': 'АНАЛИЗ', 'zh': '分析中', 'ja': '解析中', 'ko': '분석 중'},
+  'TWILIGHT & NIGHT EPHEMERIS': {'ar': 'مواقيت الغروب والليل الفلكية', 'es': 'EFEMÉRIDES DEL CREPÚSCULO Y NOCHE', 'pt': 'EFEMÉRIDES DO CREPÚSCULO E NOITE', 'de': 'DÄMMERUNGS- & NACHT-EPHEMERIDEN', 'it': 'EFFEMERIDI DEL CREPUSCOLO E NOTTE', 'tr': 'ALACAKARANLIK VE GECE EFEMERİSİ', 'id': 'EFEMERIS SENJA & MALAM', 'ru': 'СУМЕРЕЧНЫЕ И НОЧНЫЕ ЭФЕМЕРИДЫ', 'zh': '黄昏与夜间星历', 'ja': '薄明・夜間の天体暦', 'ko': '황혼 및 야간 천체력'},
+  'Sunset': {'ar': 'غروب الشمس', 'es': 'Atardecer', 'pt': 'Pôr do sol', 'de': 'Sonnenuntergang', 'it': 'Tramonto', 'tr': 'Gün Batımı', 'id': 'Matahari Terbenam', 'ru': 'Закат Солнца', 'zh': '日落', 'ja': '日没', 'ko': '일몰'},
+  'Moonset': {'ar': 'غروب القمر', 'es': 'Ocaso lunar', 'pt': 'Pôr da Lua', 'de': 'Monduntergang', 'it': 'Tramonto Luna', 'tr': 'Ay Batımı', 'id': 'Bulan Terbenam', 'ru': 'Заход Луны', 'zh': '月落', 'ja': '月の入り', 'ko': '월몰'},
+  'Moonrise': {'ar': 'شروق القمر', 'es': 'Salida lunar', 'pt': 'Nascer da Lua', 'de': 'Mondaufgang', 'it': 'Sorgere Luna', 'tr': 'Ay Doğumu', 'id': 'Bulan Terbit', 'ru': 'Восход Луны', 'zh': '月出', 'ja': '月の出', 'ko': '월출'},
+  'Moonrise (Night)': {'ar': 'شروق القمر (ليلاً)', 'es': 'Salida lunar (Noche)', 'pt': 'Nascer da Lua (Noite)', 'de': 'Mondaufgang (Nacht)', 'it': 'Sorgere Luna (Notte)', 'tr': 'Ay Doğumu (Gece)', 'id': 'Bulan Terbit (Malam)', 'ru': 'Восход Луны (ночь)', 'zh': '月出（夜间）', 'ja': '月の出（夜）', 'ko': '월출 (야간)'},
+  'Sunset-Moonset Lag': {'ar': 'مدة مكث الهلال', 'es': 'Retardo Sol-Luna', 'pt': 'Intervalo Sol-Lua', 'de': 'Mond-Verweilzeit', 'it': 'Ritardo Sole-Luna', 'tr': 'Ay Kalış Süresi', 'id': 'Lama Hilal (Lag)', 'ru': 'Задержка захода', 'zh': '日月落差', 'ja': '月没差（ラグ）', 'ko': '일몰-월몰 시차'},
+  'Night Presence': {'ar': 'وجود القمر ليلاً', 'es': 'Presencia nocturna', 'pt': 'Presença noturna', 'de': 'Nachtpräsenz', 'it': 'Presenza notturna', 'tr': 'Gece Görünürlüğü', 'id': 'Kehadiran Malam', 'ru': 'Наличие ночью', 'zh': '夜间可见', 'ja': '夜間の出現', 'ko': '야간 출현'},
+  'Present': {'ar': 'موجود', 'es': 'Presente', 'pt': 'Presente', 'de': 'Sichtbar', 'it': 'Presente', 'tr': 'Mevcut', 'id': 'Hadir', 'ru': 'Присутствует', 'zh': '可见', 'ja': 'あり', 'ko': '출현'},
+  'Absent': {'ar': 'غائب', 'es': 'Ausente', 'pt': 'Ausente', 'de': 'Abwesend', 'it': 'Assente', 'tr': 'Yok', 'id': 'Tidak ada', 'ru': 'Отсутствует', 'zh': '不可见', 'ja': 'なし', 'ko': '미출현'},
+  'At Sunset': {'ar': 'عند الغروب', 'es': 'Al atardecer', 'pt': 'Ao pôr do sol', 'de': 'Bei Sonnenuntergang', 'it': 'Al tramonto', 'tr': 'Gün batımında', 'id': 'Saat Maghrib', 'ru': 'На закате', 'zh': '日落时', 'ja': '日没時', 'ko': '일몰 시'},
+  'Below horizon': {'ar': 'تحت الأفق', 'es': 'Bajo el horizonte', 'pt': 'Abaixo do horizonte', 'de': 'Unter Horizont', 'it': 'Sotto l’orizzonte', 'tr': 'Ufuk altında', 'id': 'Di bawah ufuk', 'ru': 'Ниже горизонта', 'zh': '地平线以下', 'ja': '地平線下', 'ko': '지평선 아래'},
+  'below horizon': {'ar': 'تحت الأفق', 'es': 'bajo el horizonte', 'pt': 'abaixo do horizonte', 'de': 'unter Horizont', 'it': 'sotto l’orizzonte', 'tr': 'ufuk altında', 'id': 'di bawah ufuk', 'ru': 'ниже горизонта', 'zh': '地平线以下', 'ja': '地平線下', 'ko': '지평선 아래'},
+  'INSTRUMENTS AT SUNSET • NASA JPL DE421': {'ar': 'قياسات الغروب • NASA JPL DE421', 'es': 'INSTRUMENTOS AL ATARDECER • NASA JPL DE421', 'pt': 'INSTRUMENTOS AO PÔR DO SOL • NASA JPL DE421', 'de': 'INSTRUMENTE BEI SONNENUNTERGANG • NASA DE421', 'it': 'STRUMENTI AL TRAMONTO • NASA JPL DE421', 'tr': 'GÜN BATIMI ÖLÇÜMLERİ • NASA JPL DE421', 'id': 'INSTRUMEN SAAT MAGHRIB • NASA JPL DE421', 'ru': 'ПРИБОРЫ НА ЗАКАТЕ • NASA JPL DE421', 'zh': '日落天文仪表 • NASA JPL DE421', 'ja': '日没時の天文計測 • NASA JPL DE421', 'ko': '일몰 천문 계측 • NASA JPL DE421'},
+  'SIGHTING COMPASS & ATMOSPHERIC TURBULENCE': {'ar': 'بوصلة الرصد والاضطراب الجوي', 'es': 'BRÚJULA DE OBSERVACIÓN Y TURBULENCIA', 'pt': 'BÚSSOLA DE OBSERVAÇÃO E TURBULÊNCIA', 'de': 'SICHTUNGSKOMPASS & TURBULENZ', 'it': 'BUSSOLA DI OSSERVAZIONE E TURBOLENZA', 'tr': 'GÖZLEM PUSULASI VE ATMOSFER', 'id': 'KOMPAS RUKYAT & TURBULENSI UDARA', 'ru': 'КОМПАС НАБЛЮДЕНИЯ И ТУРБУЛЕНТНОСТЬ', 'zh': '观测罗盘与大气湍流', 'ja': '観測コンパス・大気乱流', 'ko': '관측 나침반 및 대기 난류'},
+  'Moon Direction': {'ar': 'اتجاه القمر', 'es': 'Dirección lunar', 'pt': 'Direção da Lua', 'de': 'Mondrichtung', 'it': 'Direzione Luna', 'tr': 'Ay Yönü', 'id': 'Arah Bulan', 'ru': 'Направление Луны', 'zh': '月亮方位', 'ja': '月の方角', 'ko': '달의 방향'},
+  'Altitude above horizon': {'ar': 'الارتفاع فوق الأفق', 'es': 'Altura sobre el horizonte', 'pt': 'Altura acima do horizonte', 'de': 'Höhe über Horizont', 'it': 'Altezza sull’orizzonte', 'tr': 'Ufuk Yüksekliği', 'id': 'Tinggi di atas ufuk', 'ru': 'Высота над горизонтом', 'zh': '地平高度', 'ja': '地平高度', 'ko': '지평선 고도'},
+  'OBSERVATORY SCIENTIFIC DIAGNOSTIC': {'ar': 'التشخيص العلمي للمرصد', 'es': 'DIAGNÓSTICO CIENTÍFICO DEL OBSERVATORIO', 'pt': 'DIAGNÓSTICO CIENTÍFICO DO OBSERVATÓRIO', 'de': 'WISSENSCHAFTLICHE DIAGNOSE', 'it': 'DIAGNOSTICA SCIENTIFICA', 'tr': 'BİLİMSEL GÖZLEMEVİ ANALİZİ', 'id': 'DIAGNOSTIK ILMIAH OBSERVATORIUM', 'ru': 'НАУЧНАЯ ДИАГНОСТИКА ОБСЕРВАТОРИИ', 'zh': '天文台科学诊断', 'ja': '天文台科学診断', 'ko': '천문대 과학 진단'},
+  'SCIENTIFIC CRITERIA (YALLOP 1997 & ODEH 2004)': {'ar': 'المعايير العلمية (يالوب 1997 وعودة 2004)', 'es': 'CRITERIOS CIENTÍFICOS (YALLOP 1997 Y ODEH 2004)', 'pt': 'CRITÉRIOS CIENTÍFICOS (YALLOP 1997 E ODEH 2004)', 'de': 'WISSENSCHAFTLICHE KRITERIEN (YALLOP & ODEH)', 'it': 'CRITERI SCIENTIFICI (YALLOP 1997 E ODEH 2004)', 'tr': 'BİLİMSEL KRİTERLER (YALLOP & ODEH)', 'id': 'KRITERIA ILMIAH (YALLOP 1997 & ODEH 2004)', 'ru': 'НАУЧНЫЕ КРИТЕРИИ (ЯЛЛОП И ОДЕХ)', 'zh': '科学判据（Yallop 1997 与 Odeh 2004）', 'ja': '科学基準（ヤロップ 1997 & オデ 2004）', 'ko': '과학적 기준 (Yallop 1997 & Odeh 2004)'},
+  'CONJUNCTIONS & LUNAR MONTH CONTEXT': {'ar': 'الاقتران الفلكي وسياق الشهر القمري', 'es': 'CONJUNCIONES Y CONTEXTO DEL MES LUNAR', 'pt': 'CONJUNÇÕES E CONTEXTO DO MÊS LUNAR', 'de': 'KONJUNKTIONEN & MONDMONAT', 'it': 'CONGIUNZIONI E MESE LUNARE', 'tr': 'KAVUŞUMLAR VE HİCRİ AY', 'id': 'IJTIMAK & KONTEKS BULAN HIJRIAH', 'ru': 'НОВОЛУНИЯ И ЛУННЫЙ МЕСЯЦ', 'zh': '朔月合朔与阴历月份', 'ja': '新月（合）と太陰暦', 'ko': '합삭 및 음력 월 정보'},
+  'Last conjunction': {'ar': 'آخر اقتران', 'es': 'Última conjunción', 'pt': 'Última conjunção', 'de': 'Letzte Konjunktion', 'it': 'Ultima congiunzione', 'tr': 'Son kavuşum', 'id': 'Ijtimak terakhir', 'ru': 'Прошлое новолуние', 'zh': '上次合朔', 'ja': '前回の新月', 'ko': '지난 합삭'},
+  'Next conjunction': {'ar': 'الاقتران القادم', 'es': 'Próxima conjunción', 'pt': 'Próxima conjunção', 'de': 'Nächste Konjunktion', 'it': 'Prossima congiunzione', 'tr': 'Sonraki kavuşum', 'id': 'Ijtimak berikutnya', 'ru': 'Следующее новолуние', 'zh': '下次合朔', 'ja': '次回の新月', 'ko': '다음 합삭'},
+  'ELONGATION': {'ar': 'الاستطالة', 'es': 'ELONGACIÓN', 'pt': 'ELONGAÇÃO', 'de': 'ELONGATION', 'it': 'ELONGAZIONE', 'tr': 'ELONGASYON', 'id': 'ELONGASI', 'ru': 'ЭЛОНГАЦИЯ', 'zh': '距角', 'ja': '離角', 'ko': '이각'},
+  'ALTITUDE': {'ar': 'الارتفاع', 'es': 'ALTURA', 'pt': 'ALTITUDE', 'de': 'HÖHE', 'it': 'ALTEZZA', 'tr': 'YÜKSEKLİK', 'id': 'TINGGI', 'ru': 'ВЫСОТА', 'zh': '高度', 'ja': '高度', 'ko': '고도'},
+  'EXACT AGE': {'ar': 'عمر الهلال', 'es': 'EDAD EXACTA', 'pt': 'IDADE EXATA', 'de': 'GENAUES ALTER', 'it': 'ETÀ ESATTA', 'tr': 'KESİN YAŞ', 'id': 'UMUR HILAL', 'ru': 'ТОЧНЫЙ ВОЗРАСТ', 'zh': '月龄', 'ja': '月齢', 'ko': '월령'},
+  'CLOUDS': {'ar': 'الغيوم', 'es': 'NUBES', 'pt': 'NUVENS', 'de': 'WOLKEN', 'it': 'NUVOLE', 'tr': 'BULUT', 'id': 'AWAN', 'ru': 'ОБЛАКА', 'zh': '云量', 'ja': '雲量', 'ko': '구름'},
+  'days': {'ar': 'أيام', 'es': 'días', 'pt': 'dias', 'de': 'Tage', 'it': 'giorni', 'tr': 'gün', 'id': 'hari', 'ru': 'дн.', 'zh': '天', 'ja': '日', 'ko': '일'},
+  'degrees': {'ar': 'درجة', 'es': 'grados', 'pt': 'graus', 'de': 'Grad', 'it': 'gradi', 'tr': 'derece', 'id': 'derajat', 'ru': 'град.', 'zh': '度', 'ja': '度', 'ko': '도'},
+  'Best time': {'ar': 'أفضل وقت', 'es': 'Mejor hora', 'pt': 'Melhor hora', 'de': 'Beste Zeit', 'it': 'Ora migliore', 'tr': 'En iyi zaman', 'id': 'Waktu terbaik', 'ru': 'Лучшее время', 'zh': '最佳时间', 'ja': '最適時刻', 'ko': '최적 시각'},
+  'Width': {'ar': 'العرض', 'es': 'Ancho', 'pt': 'Largura', 'de': 'Breite', 'it': 'Larghezza', 'tr': 'Genişlik', 'id': 'Lebar', 'ru': 'Ширина', 'zh': '宽度', 'ja': '幅', 'ko': '폭'},
+  'Odeh Criterion (2004)': {'ar': 'معيار عودة (2004)', 'es': 'Criterio de Odeh (2004)', 'pt': 'Critério de Odeh (2004)', 'de': 'Odeh-Kriterium (2004)', 'it': 'Criterio di Odeh (2004)', 'tr': 'Odeh Kriteri (2004)', 'id': 'Kriteria Odeh (2004)', 'ru': 'Критерий Одеха (2004)', 'zh': 'Odeh 判据 (2004)', 'ja': 'オデ基準 (2004)', 'ko': 'Odeh 기준 (2004)'},
+  'Yallop Criterion (1997)': {'ar': 'معيار يالوب (1997)', 'es': 'Criterio de Yallop (1997)', 'pt': 'Critério de Yallop (1997)', 'de': 'Yallop-Kriterium (1997)', 'it': 'Criterio di Yallop (1997)', 'tr': 'Yallop Kriteri (1997)', 'id': 'Kriteria Yallop (1997)', 'ru': 'Критерий Яллопа (1997)', 'zh': 'Yallop 判据 (1997)', 'ja': 'ヤロップ基準 (1997)', 'ko': 'Yallop 기준 (1997)'},
+  'Crescent geometrically impossible tonight.': {'ar': 'رؤية الهلال مستحيلة هندسياً الليلة.', 'es': 'Creciente geométricamente imposible esta noche.', 'pt': 'Crescente geometricamente impossível hoje.', 'de': 'Mondsichel heute geometrisch unmöglich.', 'it': 'Falce geometricamente impossibile stasera.', 'tr': 'Bu gece hilal geometrik olarak imkansız.', 'id': 'Hilal secara geometris tidak mungkin malam ini.', 'ru': 'Серп геометрически невозможен сегодня.', 'zh': '今晚几何上无法观测新月。', 'ja': '今夜は幾何学的に新月観測不可。', 'ko': '오늘 밤 초승달 관측은 기하학적으로 불가능합니다.'},
+
+  // Calendrier
+  'Night presence & phases': {'ar': 'وجود القمر وأطواره الليلية', 'es': 'Presencia nocturna y fases', 'pt': 'Presença noturna e fases', 'de': 'Nachtpräsenz & Mondphasen', 'it': 'Presenza notturna e fasi', 'tr': 'Gece görünürlüğü ve evreler', 'id': 'Kehadiran malam & fase', 'ru': 'Присутствие ночью и фазы', 'zh': '夜间出现与月相', 'ja': '夜間の出現と月相', 'ko': '야간 출현 및 위상'},
+  'EXACT LUNAR PHASE TIMES THIS MONTH': {'ar': 'أوقات أطوار القمر الدقيقة هذا الشهر', 'es': 'HORAS EXACTAS DE FASES LUNARES', 'pt': 'HORÁRIOS EXATOS DAS FASES LUNARES', 'de': 'EXAKTE MONDPHASEN DIESEN MONAT', 'it': 'ORARI ESATTI DELLE FASI LUNARI', 'tr': 'BU AYKİ KESİN AY EVRELERİ', 'id': 'WAKTU PASTI FASE BULAN BULAN INI', 'ru': 'ТОЧНОЕ ВРЕМЯ ФАЗ ЛУНЫ В ЭТОМ МЕСЯЦЕ', 'zh': '本月精确月相时刻', 'ja': '今月の正確な月相時刻', 'ko': '이달의 정확한 달 위상 시각'},
+  'Green dot: Moon present at night': {'ar': 'نقطة خضراء: القمر حاضر ليلاً', 'es': 'Punto verde: Luna presente de noche', 'pt': 'Ponto verde: Lua presente à noite', 'de': 'Grüner Punkt: Mond nachts sichtbar', 'it': 'Punto verde: Luna presente di notte', 'tr': 'Yeşil nokta: Ay gece görünür', 'id': 'Titik hijau: Bulan tampak malam', 'ru': 'Зелёная точка: Луна видна ночью', 'zh': '绿点：夜间有月亮', 'ja': '緑点：夜間に月あり', 'ko': '녹색 점: 야간 달 출현'},
+  'Gold border: Hilal evening': {'ar': 'إطار ذهبي: أمسية تحري الهلال', 'es': 'Borde dorado: noche de Hilal', 'pt': 'Borda dourada: noite do Hilal', 'de': 'Goldrand: Hilal-Abend', 'it': 'Bordo oro: sera di Hilal', 'tr': 'Altın çerçeve: Hilal akşamı', 'id': 'Bingkai emas: malam Hilal', 'ru': 'Золотая рамка: вечер Хиляль', 'zh': '金框：新月观测夜', 'ja': '金枠：新月観測の夜', 'ko': '금색 테두리: 초승달 관측 밤'},
+  'Present tonight': {'ar': 'موجود الليلة', 'es': 'Presente esta noche', 'pt': 'Presente hoje', 'de': 'Heute sichtbar', 'it': 'Presente stasera', 'tr': 'Bu gece mevcut', 'id': 'Hadir malam ini', 'ru': 'Видна сегодня', 'zh': '今晚可见', 'ja': '今夜あり', 'ko': '오늘 밤 출현'},
+  'Absent tonight': {'ar': 'غائب الليلة', 'es': 'Ausente esta noche', 'pt': 'Ausente hoje', 'de': 'Heute abwesend', 'it': 'Assente stasera', 'tr': 'Bu gece yok', 'id': 'Absen malam ini', 'ru': 'Нет сегодня', 'zh': '今晚不可见', 'ja': '今夜なし', 'ko': '오늘 밤 미출현'},
+  'Inspect this evening in Observatory': {'ar': 'معاينة هذه الأمسية في المرصد', 'es': 'Ver esta noche en el Observatorio', 'pt': 'Inspecionar esta noite no Observatório', 'de': 'Diesen Abend im Observatorium prüfen', 'it': 'Osserva questa sera nell’Osservatorio', 'tr': 'Bu akşamı Gözlemevinde incele', 'id': 'Lihat malam ini di Observatorium', 'ru': 'Открыть этот вечер в обсерватории', 'zh': '在天文台中查看此夜', 'ja': 'この夜を天文台で確認', 'ko': '천문대에서 이 밤 보기'},
+  'Altitude': {'ar': 'الارتفاع', 'es': 'Altura', 'pt': 'Altitude', 'de': 'Höhe', 'it': 'Altezza', 'tr': 'Yükseklik', 'id': 'Tinggi', 'ru': 'Высота', 'zh': '高度', 'ja': '高度', 'ko': '고도'},
+
+  // Ramadan & Top 5 & Régions
+  'Shawwal (Eid al-Fitr)': {'ar': 'شوال (عيد الفطر)', 'es': 'Shawwal (Eid al-Fitr)', 'pt': 'Shawwal (Eid al-Fitr)', 'de': 'Schawwal (Zuckerfest)', 'it': 'Shawwal (Eid al-Fitr)', 'tr': 'Şevval (Ramazan Bayramı)', 'id': 'Syawal (Idul Fitri)', 'ru': 'Шавваль (Ураза-байрам)', 'zh': '闪瓦鲁月（开斋节）', 'ja': 'シャッワール（断食明け祭）', 'ko': '샤왈 (이드 알피트르)'},
+  'Dhu al-Hijjah (Eid al-Adha)': {'ar': 'ذو الحجة (عيد الأضحى)', 'es': 'Dhu al-Hijjah (Eid al-Adha)', 'pt': 'Dhu al-Hijjah (Eid al-Adha)', 'de': 'Dhul-Hiddscha (Opferfest)', 'it': 'Dhu al-Hijjah (Eid al-Adha)', 'tr': 'Zilhicce (Kurban Bayramı)', 'id': 'Dzulhijjah (Idul Adha)', 'ru': 'Зуль-хиджа (Курбан-байрам)', 'zh': '都尔黑哲月（古尔邦节）', 'ja': 'ズー・アルヒッジャ（犠牲祭）', 'ko': '둘 히자 (이드 알아드하)'},
+  'Next Hilal': {'ar': 'الهلال القادم', 'es': 'Próximo Hilal', 'pt': 'Próximo Hilal', 'de': 'Nächster Hilal', 'it': 'Prossimo Hilal', 'tr': 'Sonraki Hilal', 'id': 'Hilal Berikutnya', 'ru': 'Следующий Хиляль', 'zh': '下一次新月', 'ja': '次の新月', 'ko': '다음 초승달'},
+  'TOP 5 MOST FAVORABLE COUNTRIES WORLDWIDE • 5 CONTINENTS': {'ar': 'أفضل 5 دول في العالم لرؤية الهلال • 5 قارات', 'es': 'TOP 5 PAÍSES MÁS FAVORABLES DEL MUNDO • 5 CONTINENTES', 'pt': 'TOP 5 PAÍSES MAIS FAVORÁVEIS DO MUNDO • 5 CONTINENTES', 'de': 'TOP 5 GÜNSTIGSTE LÄNDER WELTWEIT • 5 KONTINENTE', 'it': 'TOP 5 PAESI PIÙ FAVOREVOLI AL MONDO • 5 CONTINENTI', 'tr': 'DÜNYADA EN UYGUN 5 ÜLKE • 5 KITA', 'id': '5 NEGARA TERBAIK DI DUNIA • 5 BENUA', 'ru': 'ТОП-5 ЛУЧШИХ СТРАН МИРА • 5 КОНТИНЕНТОВ', 'zh': '全球最适宜观测前5国家 • 五大洲', 'ja': '世界最良観測トップ5カ国 • 5大陸', 'ko': '전 세계 최적 관측 상위 5개국 • 5대륙'},
+  'Night': {'ar': 'ليلة', 'es': 'Noche', 'pt': 'Noite', 'de': 'Abend', 'it': 'Sera', 'tr': 'Akşam', 'id': 'Malam', 'ru': 'Вечер', 'zh': '第', 'ja': '夜', 'ko': '밤'},
+  'START OF': {'ar': 'بداية', 'es': 'INICIO DE', 'pt': 'INÍCIO DE', 'de': 'BEGINN VON', 'it': 'INIZIO DI', 'tr': 'BAŞLANGICI', 'id': 'AWAL', 'ru': 'НАЧАЛО', 'zh': '开始日期', 'ja': '開始日', 'ko': '시작'},
+  'Exact Conjunction (New Moon)': {'ar': 'الاقتران الفلكي الدقيق (المحاق)', 'es': 'Conjunción exacta (Luna nueva)', 'pt': 'Conjunção exata (Lua nova)', 'de': 'Exakte Konjunktion (Neumond)', 'it': 'Congiunzione esatta (Luna nuova)', 'tr': 'Kesin Kavuşum (Yeni Ay)', 'id': 'Ijtimak Tepat (Bulan Baru)', 'ru': 'Точное новолуние', 'zh': '精确合朔（新月）', 'ja': '正確な新月（合）', 'ko': '정확한 합삭 (신월)'},
+  'Evening of': {'ar': 'مساء', 'es': 'Noche del', 'pt': 'Noite de', 'de': 'Abend des', 'it': 'Sera del', 'tr': 'Akşamı:', 'id': 'Malam', 'ru': 'Вечер', 'zh': '傍晚', 'ja': '夕方', 'ko': '저녁'},
+  'Sun': {'ar': 'الشمس', 'es': 'Sol', 'pt': 'Sol', 'de': 'Sonne', 'it': 'Sole', 'tr': 'Güneş', 'id': 'Matahari', 'ru': 'Солнце', 'zh': '日落', 'ja': '太陽', 'ko': '태양'},
+  'Moon': {'ar': 'القمر', 'es': 'Luna', 'pt': 'Lua', 'de': 'Mond', 'it': 'Luna', 'tr': 'Ay', 'id': 'Bulan', 'ru': 'Луна', 'zh': '月落', 'ja': '月', 'ko': '달'},
+  'Age': {'ar': 'العمر', 'es': 'Edad', 'pt': 'Idade', 'de': 'Alter', 'it': 'Età', 'tr': 'Yaş', 'id': 'Umur', 'ru': 'Возраст', 'zh': '月龄', 'ja': '月齢', 'ko': '월령'},
+  'NATIONAL SUMMARY • CITIES OF': {'ar': 'الملخص الوطني • مدن', 'es': 'RESUMEN NACIONAL • CIUDADES DE', 'pt': 'RESUMO NACIONAL • CIDADES DE', 'de': 'NATIONALE ÜBERSICHT • STÄDTE IN', 'it': 'RIEPILOGO NAZIONALE • CITTÀ DI', 'tr': 'ULUSAL ÖZET • ŞEHİRLER:', 'id': 'RINGKASAN NASIONAL • KOTA DI', 'ru': 'НАЦИОНАЛЬНАЯ СВОДКА • ГОРОДА', 'zh': '全国汇总 • 城市', 'ja': '国内サマリー • 都市', 'ko': '국가별 요약 • 도시'},
+  '1st day': {'ar': 'اليوم الأول', 'es': '1er día', 'pt': '1º dia', 'de': '1. Tag', 'it': '1º giorno', 'tr': '1. gün', 'id': 'Hari ke-1', 'ru': '1-й день', 'zh': '首日', 'ja': '初日', 'ko': '첫날'},
+  'REGIONAL OBSERVATORY': {'ar': 'المرصد الإقليمي', 'es': 'OBSERVATORIO REGIONAL', 'pt': 'OBSERVATÓRIO REGIONAL', 'de': 'REGIONALES OBSERVATORIUM', 'it': 'OSSERVATORIO REGIONALE', 'tr': 'BÖLGESEL GÖZLEMEVİ', 'id': 'OBSERVATORIUM WILAYAH', 'ru': 'РЕГИОНАЛЬНАЯ ОБСЕРВАТОРИЯ', 'zh': '地区天文台', 'ja': '地域天文台', 'ko': '지역 천문대'},
+  'Evening after conjunction:': {'ar': 'الأمسية بعد الاقتران:', 'es': 'Noche tras la conjunción:', 'pt': 'Noite após a conjunção:', 'de': 'Abend nach Konjunktion:', 'it': 'Sera dopo la congiunzione:', 'tr': 'Kavuşum sonrası akşam:', 'id': 'Malam setelah ijtimak:', 'ru': 'Вечер после новолуния:', 'zh': '合朔后傍晚：', 'ja': '新月後の夕方：', 'ko': '합삭 이후 저녁:'},
+  'ASTRONOMICAL GOLDEN RULE & SENTINEL POINT': {'ar': 'القاعدة الذهبية الفلكية ونقطة الرصد المثلى', 'es': 'REGLA DE ORO ASTRONÓMICA Y PUNTO CENTINELA', 'pt': 'REGRA DE OURO ASTRONÔMICA E PONTO SENTINELA', 'de': 'ASTRONOMISCHE GOLDENE REGEL & BESTPUNKT', 'it': 'REGOLA D’ORO ASTRONOMICA E PUNTO SENTINELLA', 'tr': 'ASTRONOMİK ALTIN KURAL VE EN İYİ NOKTA', 'id': 'ATURAN EMAS ASTRONOMI & TITIK PANTAU', 'ru': 'ЗОЛОТОЕ ПРАВИЛО И ЛУЧШАЯ ТОЧКА', 'zh': '天文学黄金法则与最佳观测点', 'ja': '天文学の黄金律と最良観測点', 'ko': '천문 황금 법칙 및 최적 관측점'},
+  'Target month': {'ar': 'الشهر المستهدف', 'es': 'Mes objetivo', 'pt': 'Mês alvo', 'de': 'Zielmonat', 'it': 'Mese target', 'tr': 'Hedef ay', 'id': 'Bulan target', 'ru': 'Целевой месяц', 'zh': '目标月份', 'ja': '対象月', 'ko': '대상 월'},
+  'Conjunction': {'ar': 'الاقتران', 'es': 'Conjunción', 'pt': 'Conjunção', 'de': 'Konjunktion', 'it': 'Congiunzione', 'tr': 'Kavuşum', 'id': 'Ijtimak', 'ru': 'Новолуние', 'zh': '合朔', 'ja': '新月（合）', 'ko': '합삭'},
+  'Naked eye': {'ar': 'بالعين المجردة', 'es': 'A simple vista', 'pt': 'A olho nu', 'de': 'Bloßes Auge', 'it': 'A occhio nudo', 'tr': 'Çıplak göz', 'id': 'Mata telanjang', 'ru': 'Невоор. глаз', 'zh': '肉眼可见', 'ja': '肉眼', 'ko': '육안'},
+  'Binoculars / Naked eye possible': {'ar': 'بالمنظار / بالعين ممكن', 'es': 'Binoculares / ojo posible', 'pt': 'Binóculos / olho nu possível', 'de': 'Fernglas / Auge möglich', 'it': 'Binocolo / occhio possibile', 'tr': 'Dürbün / çıplak göz olası', 'id': 'Teropong / mata mungkin', 'ru': 'Бинокль / глаз возможно', 'zh': '双筒望远镜 / 肉眼可能', 'ja': '双眼鏡・肉眼可能', 'ko': '쌍안경 / 육안 가능'},
+  'Instruments only': {'ar': 'بالتلسكوب فقط', 'es': 'Solo instrumentos', 'pt': 'Apenas instrumentos', 'de': 'Nur Teleskop', 'it': 'Solo strumenti', 'tr': 'Yalnızca teleskop', 'id': 'Hanya teleskop', 'ru': 'Только оптика', 'zh': '仅望远镜', 'ja': '望遠鏡のみ', 'ko': '망원경만 가능'},
+  'REGIONS, DEPARTMENTS & VILLAGES': {'ar': 'المناطق والمحافظات والقرى', 'es': 'REGIONES, DEPARTAMENTOS Y PUEBLOS', 'pt': 'REGIÕES, DEPARTAMENTOS E VILAS', 'de': 'REGIONEN, BEZIRKE & ORTE', 'it': 'REGIONI, DIPARTIMENTI E PAESI', 'tr': 'BÖLGELER, İLÇELER VE KÖYLER', 'id': 'WILAYAH, DISTRIK & DESA', 'ru': 'РЕГИОНЫ, РАЙОНЫ И ГОРОДА', 'zh': '地区、行政区与城镇', 'ja': '地域・市区町村', 'ko': '지역, 구역 및 마을'},
+  'Best point': {'ar': 'أفضل موقع', 'es': 'Mejor punto', 'pt': 'Melhor ponto', 'de': 'Bester Ort', 'it': 'Miglior punto', 'tr': 'En iyi nokta', 'id': 'Titik terbaik', 'ru': 'Лучшая точка', 'zh': '最佳点', 'ja': '最良地点', 'ko': '최적 지점'},
+  'National Astronomical Observatory': {'ar': 'المرصد الفلكي الوطني', 'es': 'Observatorio Astronómico Nacional', 'pt': 'Observatório Astronômico Nacional', 'de': 'Nationales Astronomisches Observatorium', 'it': 'Osservatorio Astronomico Nazionale', 'tr': 'Ulusal Astronomi Gözlemevi', 'id': 'Observatorium Astronomi Nasional', 'ru': 'Национальная астрономическая обсерватория', 'zh': '国家天文观测台', 'ja': '国立天文観測所', 'ko': '국립 천문대'},
+};
+
+/// Traduit n'importe quelle chaîne `_tr(fr, en)` dans les 13 langues mondiales.
+String translateUi(String lang, String fr, String en) {
+  if (lang == 'fr') return fr;
+  if (lang == 'en') return en;
+  final exact = _kDict[en]?[lang];
+  if (exact != null) return exact;
+
+  // Patterns dynamiques (avec variables interpolées)
+  if (en.startsWith('All (') && en.endsWith(')')) {
+    final allW = _kDict['All']?[lang] ?? 'All';
+    return '$allW ${en.substring(4)}';
+  }
+  if (en.startsWith('THE 3 SIGHTING EVENINGS IN ')) {
+    final city = en.substring('THE 3 SIGHTING EVENINGS IN '.length);
+    const prefix = {
+      'ar': 'أمسيات الرصد الثلاث في ',
+      'es': 'LAS 3 NOCHES DE OBSERVACIÓN EN ',
+      'pt': 'AS 3 NOITES DE OBSERVAÇÃO EM ',
+      'de': 'DIE 3 SICHTUNGSABENDE IN ',
+      'it': 'LE 3 SERE DI OSSERVAZIONE A ',
+      'tr': '3 GÖZLEM AKŞAMI — ',
+      'id': '3 MALAM PENGAMATAN DI ',
+      'ru': '3 ВЕЧЕРА НАБЛЮДЕНИЯ В ',
+      'zh': '三晚观测详情 — ',
+      'ja': '3夜の観測予測 — ',
+      'ko': '3일간의 관측 예보 — ',
+    };
+    return '${prefix[lang] ?? 'THE 3 SIGHTING EVENINGS IN '}$city';
+  }
+  if (en.startsWith('Phone (') && en.endsWith(')')) {
+    final inside = en.substring(7, en.length - 1);
+    const lbl = {
+      'ar': 'الهاتف', 'es': 'Teléfono', 'pt': 'Telefone', 'de': 'Telefon',
+      'it': 'Telefono', 'tr': 'Telefon', 'id': 'Telepon', 'ru': 'Телефон',
+      'zh': '电话', 'ja': '電話番号', 'ko': '전화번호',
+    };
+    return '${lbl[lang] ?? 'Phone'} ($inside)';
+  }
+  if (en.startsWith('World Countries (')) {
+    final m = RegExp(r'\((\d+)\)').firstMatch(en);
+    final n = m?.group(1) ?? '195';
+    final tpl = {
+      'ar': 'دول العالم ($n) • 5 قارات',
+      'es': 'Países del Mundo ($n) • 5 Continentes',
+      'pt': 'Países do Mundo ($n) • 5 Continentes',
+      'de': 'Länder der Welt ($n) • 5 Kontinente',
+      'it': 'Paesi del Mondo ($n) • 5 Continenti',
+      'tr': 'Dünya Ülkeleri ($n) • 5 Kıta',
+      'id': 'Negara di Dunia ($n) • 5 Benua',
+      'ru': 'Страны мира ($n) • 5 континентов',
+      'zh': '世界国家 ($n) • 五大洲',
+      'ja': '世界の国々 ($n) • 5大陸',
+      'ko': '전 세계 국가 ($n) • 5대륙',
+    };
+    return tpl[lang] ?? en;
+  }
+  if (en.startsWith('Live weather & warnings (')) {
+    final inside = en.substring('Live weather & warnings ('.length, en.length - 1);
+    const pref = {
+      'ar': 'الطقس المباشر والتنبيهات',
+      'es': 'Clima en directo y alertas',
+      'pt': 'Clima ao vivo e alertas',
+      'de': 'Live-Wetter & Warnungen',
+      'it': 'Meteo in diretta e allerte',
+      'tr': 'Canlı hava durumu ve uyarılar',
+      'id': 'Cuaca langsung & peringatan',
+      'ru': 'Погода и предупреждения',
+      'zh': '实时天气与预警',
+      'ja': 'ライブ天気・警報',
+      'ko': '실시간 날씨 및 경보',
+    };
+    return '${pref[lang] ?? 'Live weather & warnings'} ($inside)';
+  }
+  if (en.endsWith(' districts, communes & villages individually calculated')) {
+    final numStr = en.split(' ').first;
+    final tpl = {
+      'ar': '$numStr حيّاً وبلدية وقرية محسوبة فلكياً',
+      'es': '$numStr barrios, municipios y pueblos calculados individualmente',
+      'pt': '$numStr bairros, municípios e vilas calculados individualmente',
+      'de': '$numStr Bezirke, Gemeinden & Orte einzeln berechnet',
+      'it': '$numStr quartieri, comuni e paesi calcolati individualmente',
+      'tr': '$numStr mahalle, ilçe ve köy tek tek hesaplandı',
+      'id': '$numStr distrik, kecamatan & desa dihitung satu per satu',
+      'ru': '$numStr районов и населённых пунктов рассчитано',
+      'zh': '已逐一计算 $numStr 个街区与城镇',
+      'ja': '$numStr 地区・市区町村を個別計算済み',
+      'ko': '$numStr개 구역 및 마을 개별 계산 완료',
+    };
+    return tpl[lang] ?? en;
+  }
+  if (en.startsWith('E.g. ') && en.contains(', any village or district in ')) {
+    final parts = en.substring(5).split(', any village or district in ');
+    final city = parts[0];
+    final ctry = parts.length > 1 ? parts[1].replaceAll('…', '') : '';
+    final tpl = {
+      'ar': 'مثال: $city أو أي قرية أو حي في $ctry…',
+      'es': 'Ej.: $city, cualquier pueblo o barrio en $ctry…',
+      'pt': 'Ex.: $city, qualquer vila ou bairro em $ctry…',
+      'de': 'Z. B. $city, ein Ort oder Bezirk in $ctry…',
+      'it': 'Es.: $city, qualsiasi paese o quartiere in $ctry…',
+      'tr': 'Örn: $city, $ctry içinde herhangi bir köy veya mahalle…',
+      'id': 'Mis: $city, desa atau distrik mana pun di $ctry…',
+      'ru': 'Напр.: $city, любой город или район ($ctry)…',
+      'zh': '例如：$city，或 $ctry 的任意城镇街区…',
+      'ja': '例：$city、または$ctryの任意の地域…',
+      'ko': '예: $city, $ctry의 모든 마을 또는 구역…',
+    };
+    return tpl[lang] ?? en;
+  }
+
+  return en;
+}
+
+/// Traduit les verdicts, phases lunaires et badges renvoyés par l'API astronomique dans les 13 langues.
+String translateAstroText(String lang, String text) {
+  if (lang == 'fr' || lang == 'en' || text.isEmpty) return text;
+  const exactMap = <String, Map<String, String>>{
+    // Phases lunaires
+    'New Moon': {'ar': 'المحاق (قمر جديد)', 'es': 'Luna nueva', 'pt': 'Lua nova', 'de': 'Neumond', 'it': 'Luna nuova', 'tr': 'Yeni Ay', 'id': 'Bulan Baru', 'ru': 'Новолуние', 'zh': '新月', 'ja': '新月', 'ko': '신월'},
+    'Waxing Crescent': {'ar': 'هلال متزايد', 'es': 'Creciente iluminante', 'pt': 'Lua crescente', 'de': 'Zunehmende Sichel', 'it': 'Luna crescente', 'tr': 'Hilal (Büyüyen)', 'id': 'Bulan Sabit Awal', 'ru': 'Растущий серп', 'zh': '蛾眉月', 'ja': '三日月', 'ko': '초승달'},
+    'First Quarter': {'ar': 'التربيع الأول', 'es': 'Cuarto creciente', 'pt': 'Quarto crescente', 'de': 'Erstes Viertel', 'it': 'Primo quarto', 'tr': 'İlk Dördün', 'id': 'Kuartal Pertama', 'ru': 'Первая четверть', 'zh': '上弦月', 'ja': '上弦の月', 'ko': '상현달'},
+    'Waxing Gibbous': {'ar': 'أحدب متزايد', 'es': 'Gibosa creciente', 'pt': 'Gibosa crescente', 'de': 'Zunehmender Mond', 'it': 'Gibbosa crescente', 'tr': 'Şişkin Ay', 'id': 'Cembung Awal', 'ru': 'Растущая Луна', 'zh': '盈凸月', 'ja': '十三夜月', 'ko': '상현망간의 달'},
+    'Full Moon': {'ar': 'البدر المكتمل', 'es': 'Luna llena', 'pt': 'Lua cheia', 'de': 'Vollmond', 'it': 'Luna piena', 'tr': 'Dolunay', 'id': 'Bulan Purnama', 'ru': 'Полнолуние', 'zh': '满月', 'ja': '満月', 'ko': '보름달'},
+    'Waning Gibbous': {'ar': 'أحدب متناقص', 'es': 'Gibosa menguante', 'pt': 'Gibosa minguante', 'de': 'Abnehmender Mond', 'it': 'Gibbosa calante', 'tr': 'Küçülen Şişkin Ay', 'id': 'Cembung Akhir', 'ru': 'Убывающая Луна', 'zh': '亏凸月', 'ja': '更待月', 'ko': '하현망간의 달'},
+    'Last Quarter': {'ar': 'التربيع الأخير', 'es': 'Cuarto menguante', 'pt': 'Quarto minguante', 'de': 'Letztes Viertel', 'it': 'Ultimo quarto', 'tr': 'Son Dördün', 'id': 'Kuartal Akhir', 'ru': 'Последняя четверть', 'zh': '下弦月', 'ja': '下弦の月', 'ko': '하현달'},
+    'Waning Crescent': {'ar': 'هلال آخر الشهر', 'es': 'Creciente menguante', 'pt': 'Lua minguante', 'de': 'Abnehmende Sichel', 'it': 'Luna calante', 'tr': 'Son Hilal', 'id': 'Bulan Sabit Akhir', 'ru': 'Стареющий серп', 'zh': '残月', 'ja': '有明の月', 'ko': '그믐달'},
+    // Verdicts & Badges
+    'Visible to the naked eye': {'ar': 'مرئي بالعين المجردة', 'es': 'Visible a simple vista', 'pt': 'Visível a olho nu', 'de': 'Mit bloßem Auge sichtbar', 'it': 'Visibile a occhio nudo', 'tr': 'Çıplak gözle görülebilir', 'id': 'Terlihat dengan mata telanjang', 'ru': 'Виден невооружённым глазом', 'zh': '肉眼可见', 'ja': '肉眼で観測可能', 'ko': '육안으로 관측 가능'},
+    'Binoculars recommended, naked eye possible': {'ar': 'ينصح بالمنظار، العين المجردة ممكنة', 'es': 'Binoculares recomendados, ojo posible', 'pt': 'Binóculos recomendados, olho nu possível', 'de': 'Fernglas empfohlen, bloßes Auge möglich', 'it': 'Binocolo consigliato, occhio possibile', 'tr': 'Dürbün önerilir, çıplak göz olası', 'id': 'Disarankan teropong, mata telanjang mungkin', 'ru': 'Рекомендуется бинокль', 'zh': '建议用双筒望远镜，肉眼可能可见', 'ja': '双眼鏡推奨・肉眼でも可能', 'ko': '쌍안경 권장, 육안 가능'},
+    'Optical instruments only': {'ar': 'بالتلسكوب والأجهزة البصرية فقط', 'es': 'Solo con instrumentos ópticos', 'pt': 'Apenas com instrumentos ópticos', 'de': 'Nur mit optischen Geräten', 'it': 'Solo con strumenti ottici', 'tr': 'Yalnızca optik cihazlarla', 'id': 'Hanya dengan alat optik', 'ru': 'Только с оптикой', 'zh': '仅限光学仪器观测', 'ja': '望遠鏡等のみ観測可能', 'ko': '광학 기기로만 가능'},
+    'Not visible': {'ar': 'غير مرئي', 'es': 'No visible', 'pt': 'Não visível', 'de': 'Nicht sichtbar', 'it': 'Non visibile', 'tr': 'Görünmez', 'id': 'Tidak terlihat', 'ru': 'Не виден', 'zh': '不可见', 'ja': '観測不可', 'ko': '관측 불가'},
+    'MOON PRESENT IN THE SKY TONIGHT': {'ar': 'القمر موجود في السماء الليلة', 'es': 'LUNA PRESENTE EN EL CIELO ESTA NOCHE', 'pt': 'LUA PRESENTE NO CÉU ESTA NOITE', 'de': 'MOND HEUTE NACHT AM HIMMEL', 'it': 'LUNA PRESENTE IN CIELO STASERA', 'tr': 'AY BU GECE GÖKYÜZÜNDE', 'id': 'BULAN TAMPAK DI LANGIT MALAM INI', 'ru': 'ЛУНА ВИДНА В НЕБЕ СЕГОДНЯ НОЧЬЮ', 'zh': '今晚天空可见月亮', 'ja': '今夜、空に月が見えます', 'ko': '오늘 밤 하늘에 달이 뜹니다'},
+    'MOON ABSENT FROM THE SKY TONIGHT': {'ar': 'القمر غائب عن السماء الليلة', 'es': 'LUNA AUSENTE DEL CIELO ESTA NOCHE', 'pt': 'LUA AUSENTE DO CÉU ESTA NOITE', 'de': 'MOND HEUTE NACHT NICHT SICHTBAR', 'it': 'LUNA ASSENTE DAL CIELO STASERA', 'tr': 'AY BU GECE GÖKYÜZÜNDE YOK', 'id': 'BULAN TIDAK TAMPAK MALAM INI', 'ru': 'ЛУНА ОТСУТСТВУЕТ СЕГОДНЯ НОЧЬЮ', 'zh': '今晚天空无月', 'ja': '今夜は月が見えません', 'ko': '오늘 밤 하늘에 달이 없습니다'},
+    'CRESCENT VISIBLE TO THE NAKED EYE': {'ar': 'الهلال مرئي بالعين المجردة', 'es': 'CRECIENTE VISIBLE A SIMPLE VISTA', 'pt': 'CRESCENTE VISÍVEL A OLHO NU', 'de': 'MONDSICHEL MIT BLOSSEM AUGE SICHTBAR', 'it': 'FALCE VISIBILE A OCCHIO NUDO', 'tr': 'HİLAL ÇIPLAK GÖZLE GÖRÜLEBİLİR', 'id': 'HILAL TERLIHAT MATA TELANJANG', 'ru': 'СЕРП ВИДЕН НЕВООРУЖЁННЫМ ГЛАЗОМ', 'zh': '肉眼可见新月', 'ja': '三日月が肉眼で見えます', 'ko': '초승달 육안 관측 가능'},
+    'CRESCENT NOT VISIBLE TONIGHT': {'ar': 'الهلال غير مرئي الليلة', 'es': 'CRECIENTE NO VISIBLE ESTA NOCHE', 'pt': 'CRESCENTE NÃO VISÍVEL HOJE', 'de': 'MONDSICHEL HEUTE NICHT SICHTBAR', 'it': 'FALCE NON VISIBILE STASERA', 'tr': 'HİLAL BU GECE GÖRÜNMEZ', 'id': 'HILAL TIDAK TERLIHAT MALAM INI', 'ru': 'СЕРП НЕ ВИДЕН СЕГОДНЯ', 'zh': '今晚新月不可见', 'ja': '今夜は新月観測不可', 'ko': '오늘 밤 초승달 관측 불가'},
+  };
+  return exactMap[text]?[lang] ?? text;
+}

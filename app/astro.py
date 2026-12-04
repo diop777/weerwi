@@ -119,10 +119,11 @@ LOCALITY_TYPE_EN = {
 
 
 def resolve_lang(lang: str | None = None, country_code: str | None = None) -> str:
-    if lang and lang.lower().startswith("en"):
+    if lang:
+        l = lang.strip().lower()
+        if l.startswith("fr"):
+            return "fr"
         return "en"
-    if lang and lang.lower().startswith("fr"):
-        return "fr"
     if country_code and country_code.upper() in ANGLOPHONE_COUNTRIES:
         return "en"
     return "fr"
