@@ -352,6 +352,17 @@ class Api {
     return _decode(r);
   }
 
+  static Future<Map<String, dynamic>> qiblaLandmarks(double lat, double lon, {String lang = 'fr'}) async {
+    final r = await http
+        .get(buildUri('/qibla/landmarks', {
+          'lat': lat.toStringAsFixed(6),
+          'lon': lon.toStringAsFixed(6),
+          'lang': lang,
+        }))
+        .timeout(const Duration(seconds: 15));
+    return _decode(r);
+  }
+
   static Future<Map<String, dynamic>> month(City c, int year, int month, {String lang = 'fr'}) async {
     final r = await http
         .get(buildUri('/month', {

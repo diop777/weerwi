@@ -238,6 +238,9 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   double? _qiblaLiveLat;
   double? _qiblaLiveLon;
   bool _qiblaLocating = false;
+  bool _qiblaSatellite = false;
+  Map<String, dynamic>? _qiblaLandmarksData;
+  bool _loadingQiblaLandmarks = false;
   DateTime _nowUtc = DateTime.now().toUtc();
   Timer? _clockTimer;
 
@@ -3985,9 +3988,24 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     return (math.atan2(y, x) * 180.0 / math.pi + 360.0) % 360.0;
   }
 
+  Future<void> _loadQiblaLandmarks(double lat, double lon) async {
+    if (_loadingQiblaLandmarks) return;
+    setState(() => _loadingQiblaLandmarks = true);
+    try {
+      final data = await Api.qiblaLandmarks(lat, lon, lang: _lang);
+      if (mounted) {
+        setState(() => _qiblaLandmarksData = data);
+      }
+    } catch (_) {} finally {
+      if (mounted) setState(() => _loadingQiblaLandmarks = false);
+    }
+  }
+
   Future<void> _locateForQiblaMap() async {
     if (_qiblaLocating) return;
     setState(() => _qiblaLocating = true);
+    double targetLat = _qiblaLiveLat ?? _city.lat;
+    double targetLon = _qiblaLiveLon ?? _city.lon;
     try {
       double? lat;
       double? lon;
@@ -4011,6 +4029,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         }
       }
       if (mounted && lat != null && lon != null) {
+        targetLat = lat;
+        targetLon = lon;
         setState(() {
           _qiblaLiveLat = lat;
           _qiblaLiveLon = lon;
@@ -4018,7 +4038,14 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       }
     } catch (_) {} finally {
       if (mounted) setState(() => _qiblaLocating = false);
+      _loadQiblaLandmarks(targetLat, targetLon);
     }
+  }
+
+  Color _poiHexColor(String? hex) {
+    final clean = (hex ?? '#3B82F6').replaceAll('#', '');
+    final val = int.tryParse('FF$clean', radix: 16) ?? 0xFF3B82F6;
+    return Color(val);
   }
 
   Widget _buildOsmTileCanvas({
@@ -4027,6 +4054,9 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     required double qiblaDeg,
     required int zoom,
     required bool fullScreen,
+    bool satellite = false,
+    List<Map<String, dynamic>> landmarks = const [],
+    String? bestLandmarkName,
   }) {
     final n = math.pow(2.0, zoom);
     final latRad = lat * math.pi / 180.0;
@@ -4048,6 +4078,85 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         final leftOffset = (viewW / 2.0) - (halfCols * 256.0 + subX);
         final topOffset = (viewH / 2.0) - (halfRows * 256.0 + subY);
 
+        // Projection Web Mercator exacte des lieux du quartier (pharmacies, mosquées, boulangeries, restos) façon Google Maps
+        final List<Widget> poiPins = [];
+        if (fullScreen && landmarks.isNotEmpty) {
+          final List<Offset> placed = [Offset(viewW / 2.0, viewH / 2.0)];
+          for (final lm in landmarks) {
+            final pLat = toD(lm['lat']);
+            final pLon = toD(lm['lon']);
+            if (pLat == null || pLon == null) continue;
+            final pLatRad = pLat * math.pi / 180.0;
+            final pFx = (pLon + 180.0) / 360.0 * n;
+            final pFy = (1.0 - math.log(math.tan(pLatRad) + 1.0 / math.cos(pLatRad)) / math.pi) / 2.0 * n;
+            final px = (viewW / 2.0) + (pFx - fx) * 256.0;
+            final py = (viewH / 2.0) + (pFy - fy) * 256.0;
+            // Garde les marqueurs dans la zone lisible (hors barres haut/bas)
+            if (px < 28 || px > viewW - 58 || py < 88 || py > viewH - 135) continue;
+            final pt = Offset(px, py);
+            final isBest = bestLandmarkName != null && lm['name'] == bestLandmarkName;
+            final tooClose = placed.any((o) => (o.dx - pt.dx).abs() < 68 && (o.dy - pt.dy).abs() < 28);
+            if (tooClose && !isBest) continue;
+            placed.add(pt);
+
+            final pinCol = isBest ? kGreen : _poiHexColor(lm['color'] as String?);
+            final icon = (lm['icon'] as String?) ?? '📍';
+            final name = (lm['name'] as String?) ?? '';
+            poiPins.add(
+              Positioned(
+                left: (px - 14).clamp(6.0, viewW - 140),
+                top: (py - 14).clamp(78.0, viewH - 140),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: isBest ? 26 : 22,
+                      height: isBest ? 26 : 22,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: pinCol,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.white, width: isBest ? 2.2 : 1.6),
+                        boxShadow: [
+                          BoxShadow(
+                            color: isBest ? kGreen.withOpacity(0.75) : Colors.black.withOpacity(0.45),
+                            blurRadius: isBest ? 10 : 5,
+                          ),
+                        ],
+                      ),
+                      child: Text(icon, style: TextStyle(fontSize: isBest ? 12 : 10.5)),
+                    ),
+                    const SizedBox(width: 4),
+                    Container(
+                      constraints: const BoxConstraints(maxWidth: 118),
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2.5),
+                      decoration: BoxDecoration(
+                        color: isBest ? const Color(0xF00B4D32) : const Color(0xECFFFFFF),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: isBest ? kGreen : pinCol.withOpacity(0.8),
+                          width: isBest ? 1.5 : 1.0,
+                        ),
+                        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.28), blurRadius: 4)],
+                      ),
+                      child: Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: isBest ? Colors.white : const Color(0xFF111827),
+                          fontSize: isBest ? 10 : 9.2,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }
+        }
+
         return Stack(
           children: [
             Positioned(
@@ -4055,34 +4164,28 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               top: topOffset,
               width: totalW,
               height: totalH,
-              child: ColorFiltered(
-                colorFilter: const ColorFilter.matrix([
-                  0.88, 0, 0, 0, -6,
-                  0, 0.90, 0, 0, -5,
-                  0, 0, 0.96, 0, 4,
-                  0, 0, 0, 1, 0,
-                ]),
-                child: Column(
-                  children: [
-                    for (int dy = -halfRows; dy <= halfRows; dy++)
-                      Row(
-                        children: [
-                          for (int dx = -halfCols; dx <= halfCols; dx++)
-                            Image.network(
-                              'https://tile.openstreetmap.org/$zoom/${tx + dx}/${ty + dy}.png',
+              child: Column(
+                children: [
+                  for (int dy = -halfRows; dy <= halfRows; dy++)
+                    Row(
+                      children: [
+                        for (int dx = -halfCols; dx <= halfCols; dx++)
+                          Image.network(
+                            satellite
+                                ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/$zoom/${ty + dy}/${tx + dx}'
+                                : 'https://tile.openstreetmap.org/$zoom/${tx + dx}/${ty + dy}.png',
+                            width: 256,
+                            height: 256,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, __, ___) => Container(
                               width: 256,
                               height: 256,
-                              fit: BoxFit.cover,
-                              errorBuilder: (_, __, ___) => Container(
-                                width: 256,
-                                height: 256,
-                                color: const Color(0xFF151E3F),
-                              ),
+                              color: const Color(0xFF151E3F),
                             ),
-                        ],
-                      ),
-                  ],
-                ),
+                          ),
+                      ],
+                    ),
+                ],
               ),
             ),
             Positioned.fill(
@@ -4094,6 +4197,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                 ),
               ),
             ),
+            ...poiPins,
           ],
         );
       },
@@ -4183,12 +4287,21 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         ? _computeQiblaDeg(mapLat, mapLon)
         : (toD((_eveningData?['qibla'] as Map<String, dynamic>?)?['bearing_deg']) ?? _computeQiblaDeg(mapLat, mapLon));
     final hasExactGps = _qiblaLiveLat != null;
+    final lmList = ((_qiblaLandmarksData?['landmarks'] as List?) ?? []).cast<Map<String, dynamic>>();
+    final bestLm = _qiblaLandmarksData?['qibla_landmark'] as Map<String, dynamic>?;
+    final bestLmName = bestLm?['name'] as String?;
+    final streetLabel = (_qiblaLandmarksData?['street'] as String?) ?? '';
+    final guidanceLabel = (_qiblaLandmarksData?['qibla_guidance'] as String?) ??
+        _tr(
+          'Votre rue exacte au centre — suivez le trait vert directement vers la Kaaba (La Mecque).',
+          'Your exact street at center — follow the green line straight to the Kaaba (Makkah).',
+        );
 
     return Material(
       color: const Color(0xFF0A0E26),
       child: Stack(
         children: [
-          // Carte plein écran bord-à-bord avec trait vert vers La Mecque
+          // Carte plein écran bord-à-bord façon Google Maps + lieux proches (pharmacies, mosquées, boulangeries, restos)
           Positioned.fill(
             child: _buildOsmTileCanvas(
               lat: mapLat,
@@ -4196,21 +4309,24 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               qiblaDeg: qDeg,
               zoom: _qiblaMapZoom,
               fullScreen: true,
+              satellite: _qiblaSatellite,
+              landmarks: lmList,
+              bestLandmarkName: bestLmName,
             ),
           ),
-          // Barre flottante supérieure
+          // Barre flottante supérieure (rue exacte + badge GPS précis)
           Positioned(
             left: 12,
             right: 12,
-            top: 12,
+            top: 10,
             child: SafeArea(
               bottom: false,
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 decoration: BoxDecoration(
-                  color: const Color(0xE80C122D),
+                  color: const Color(0xEC0C122D),
                   borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: kGreen.withOpacity(0.75), width: 1.4),
+                  border: Border.all(color: kGreen.withOpacity(0.8), width: 1.4),
                   boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.55), blurRadius: 16)],
                 ),
                 child: Row(
@@ -4249,7 +4365,9 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                             ],
                           ),
                           Text(
-                            '${_city.flag} ${_city.name}, $_countryLabel',
+                            streetLabel.isNotEmpty
+                                ? '📍 $streetLabel'
+                                : '${_city.flag} ${_city.name}, $_countryLabel',
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(color: Colors.white70, fontSize: 10.5),
                           ),
@@ -4266,29 +4384,48 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               ),
             ),
           ),
-          // Contrôles Zoom (+/-) et bouton GPS « Me localiser » sur le côté droit
+          // Contrôles Satellite/Plan, Zoom (+/-) et bouton GPS « Me localiser »
           Positioned(
-            right: 12,
-            bottom: 84,
+            right: 10,
+            bottom: lmList.isNotEmpty ? 128 : 88,
             child: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
               children: [
+                InkWell(
+                  borderRadius: BorderRadius.circular(18),
+                  onTap: () => setState(() => _qiblaSatellite = !_qiblaSatellite),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: const Color(0xEC0C122D),
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: _qiblaSatellite ? kCyan : kGold.withOpacity(0.75), width: 1.2),
+                      boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.45), blurRadius: 8)],
+                    ),
+                    child: Text(
+                      _qiblaSatellite ? '🗺️ ${_tr('Plan', 'Map')}' : '🛰️ ${_tr('Satellite', 'Satellite')}',
+                      style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w900),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
                 _mapRoundBtn(
                   icon: Icons.add_rounded,
                   enabled: _qiblaMapZoom < 18,
                   onTap: () => setState(() => _qiblaMapZoom = (_qiblaMapZoom + 1).clamp(15, 18)),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 7),
                 _mapRoundBtn(
                   icon: Icons.remove_rounded,
                   enabled: _qiblaMapZoom > 15,
                   onTap: () => setState(() => _qiblaMapZoom = (_qiblaMapZoom - 1).clamp(15, 18)),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 9),
                 InkWell(
                   borderRadius: BorderRadius.circular(22),
                   onTap: _locateForQiblaMap,
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+                    padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
                     decoration: BoxDecoration(
                       gradient: const LinearGradient(colors: [Color(0xFF0E7C52), kGreen]),
                       borderRadius: BorderRadius.circular(22),
@@ -4316,37 +4453,91 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               ],
             ),
           ),
-          // Bandeau explicatif bas de carte
+          // Bandeau bas : lieux proches du quartier (pharmacies, mosquées, boulangeries, restos) + guidage Qibla par repère
           Positioned(
-            left: 12,
-            right: 12,
-            bottom: 14,
+            left: 10,
+            right: 10,
+            bottom: 10,
             child: SafeArea(
               top: false,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                decoration: BoxDecoration(
-                  color: const Color(0xE80C122D),
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: kGreen.withOpacity(0.55)),
-                ),
-                child: Row(
-                  children: [
-                    const Icon(Icons.navigation_rounded, color: kGreen, size: 18),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        _tr(
-                          'Votre rue exacte au centre — suivez le trait vert directement vers la Kaaba (La Mecque).',
-                          'Your exact street at center — follow the green line straight to the Kaaba (Makkah).',
-                        ),
-                        style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w700, height: 1.28),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (lmList.isNotEmpty) ...[
+                    SizedBox(
+                      height: 30,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: math.min(lmList.length, 10),
+                        separatorBuilder: (_, __) => const SizedBox(width: 6),
+                        itemBuilder: (_, idx) {
+                          final item = lmList[idx];
+                          final isBest = bestLmName != null && item['name'] == bestLmName;
+                          return Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: isBest ? const Color(0xF20D5838) : const Color(0xE80C122D),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: isBest ? kGreen : Colors.white24,
+                                width: isBest ? 1.4 : 1.0,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text('${item['icon'] ?? '📍'} ', style: const TextStyle(fontSize: 11)),
+                                Text(
+                                  '${item['name']} · ${item['distance_m']} m',
+                                  style: TextStyle(
+                                    color: isBest ? Colors.white : Colors.white.withOpacity(0.9),
+                                    fontSize: 10,
+                                    fontWeight: isBest ? FontWeight.w900 : FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
                       ),
                     ),
-                    const SizedBox(width: 6),
-                    const Text('© OSM', style: TextStyle(color: Colors.white38, fontSize: 8.5)),
+                    const SizedBox(height: 6),
                   ],
-                ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        colors: [Color(0xF20B4830), Color(0xF20C122D)],
+                      ),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: kGreen.withOpacity(0.85), width: 1.4),
+                      boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.5), blurRadius: 12)],
+                    ),
+                    child: Row(
+                      children: [
+                        _loadingQiblaLandmarks
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(strokeWidth: 2, color: kGreen),
+                              )
+                            : const Icon(Icons.navigation_rounded, color: kGreen, size: 19),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            _loadingQiblaLandmarks && lmList.isEmpty
+                                ? _tr(
+                                    'Recherche des mosquées, pharmacies, boulangeries et restaurants proches…',
+                                    'Finding nearby mosques, pharmacies, bakeries & restaurants…',
+                                  )
+                                : guidanceLabel,
+                            style: const TextStyle(color: Colors.white, fontSize: 11.2, fontWeight: FontWeight.w800, height: 1.28),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -4398,10 +4589,11 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       statusCol = kGreen;
       statusIcon = useSunRef ? Icons.wb_sunny_rounded : Icons.nightlight_round;
     } else if (_qiblaMode == 2) {
-      statusText = _tr(
-        'Flèche verte depuis votre rue vers La Mecque (sans boussole)',
-        'Green arrow from your exact street toward Makkah (no compass needed)',
-      );
+      statusText = (_qiblaLandmarksData?['qibla_guidance'] as String?) ??
+          _tr(
+            'Flèche verte depuis votre rue vers La Mecque (sans boussole)',
+            'Green arrow from your exact street toward Makkah (no compass needed)',
+          );
       statusCol = kGreen;
       statusIcon = Icons.map_rounded;
     } else if (aligned) {
@@ -4503,7 +4695,12 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                   '🗺️ ${_tr('Carte', 'Street Map')}',
                   _qiblaMode == 2,
                   kGreen,
-                  () => setState(() => _qiblaMode = 2),
+                  () {
+                    setState(() => _qiblaMode = 2);
+                    if (_qiblaLandmarksData == null) {
+                      _locateForQiblaMap();
+                    }
+                  },
                 ),
               ),
             ],

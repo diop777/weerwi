@@ -3,6 +3,7 @@ from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 import datetime as dt
 import html
+import math
 import os
 import random
 import time
@@ -1551,6 +1552,277 @@ async def bulletin(
 </body>
 </html>"""
     return HTMLResponse(content=doc)
+
+
+_QIBLA_LANDMARKS_CACHE: dict[tuple[float, float, str], tuple[float, dict]] = {}
+
+
+def _geo_bearing_and_dist_m(lat1: float, lon1: float, lat2: float, lon2: float) -> tuple[float, int]:
+    r1, r2 = math.radians(lat1), math.radians(lat2)
+    dlat = r2 - r1
+    dlon = math.radians(lon2 - lon1)
+    y = math.sin(dlon) * math.cos(r2)
+    x = math.cos(r1) * math.sin(r2) - math.sin(r1) * math.cos(r2) * math.cos(dlon)
+    brg = (math.degrees(math.atan2(y, x)) + 360.0) % 360.0
+    a = math.sin(dlat / 2) ** 2 + math.cos(r1) * math.cos(r2) * math.sin(dlon / 2) ** 2
+    dist_m = int(round(6371000.0 * 2 * math.atan2(math.sqrt(a), math.sqrt(max(0.0, 1.0 - a)))))
+    return brg, dist_m
+
+
+def _classify_photon_poi(props: dict, is_en: bool) -> tuple[str, str, str, str] | None:
+    val = (props.get("osm_value") or "").lower()
+    key = (props.get("osm_key") or "").lower()
+    name_l = (props.get("name") or "").lower()
+    if val == "place_of_worship" or "mosqu" in name_l or "masjid" in name_l or "جامع" in name_l or "مسجد" in name_l:
+        return ("mosque", "🕌", "#10B981", "Mosque" if is_en else "Mosquée")
+    if val == "pharmacy" or "pharmac" in name_l or "صيدل" in name_l:
+        return ("pharmacy", "💊", "#EF4444", "Pharmacy" if is_en else "Pharmacie")
+    if val == "bakery" or "boulanger" in name_l or "patisser" in name_l or "bakery" in name_l or "مخبز" in name_l:
+        return ("bakery", "🥖", "#F59E0B", "Bakery" if is_en else "Boulangerie")
+    if val in ("restaurant", "cafe", "fast_food", "bar", "food_court") or "restaur" in name_l or "café" in name_l or "cafe" in name_l or "dibiterie" in name_l or "grill" in name_l:
+        return ("restaurant", "🍽️", "#F97316", "Restaurant")
+    if val in ("supermarket", "convenience", "mall", "marketplace", "butcher", "department_store", "greengrocer") or key == "shop":
+        return ("shop", "🛒", "#3B82F6", "Market" if is_en else "Commerce")
+    if val in ("hospital", "clinic", "doctors", "dentist") or "clinique" in name_l or "hopital" in name_l or "hôpital" in name_l or "hospital" in name_l:
+        return ("health", "🏥", "#EC4899", "Clinic" if is_en else "Clinique")
+    if val in ("bank", "atm") or "banque" in name_l or "bank" in name_l:
+        return ("bank", "🏦", "#06B6D4", "Bank" if is_en else "Banque")
+    if val in ("school", "college", "university", "kindergarten") or "école" in name_l or "ecole" in name_l or "lycée" in name_l or "institut" in name_l:
+        return ("school", "🏫", "#8B5CF6", "School" if is_en else "École")
+    if val == "fuel" or "station" in name_l or "total" in name_l or "shell" in name_l or "elton" in name_l:
+        return ("fuel", "⛽", "#64748B", "Gas Station" if is_en else "Station")
+    if val in ("park", "square", "monument", "townhall", "stadium", "post_office"):
+        return ("landmark", "📍", "#0EA5E9", "Landmark" if is_en else "Repère")
+    return None
+
+
+def _format_qibla_landmark_guidance(lm: dict | None, street: str, lang: str) -> str:
+    l = (lang or "fr").lower()[:2]
+    if lm:
+        icon = lm["icon"]
+        name = lm["name"]
+        dist = lm["distance_m"]
+        delta = lm["qibla_delta_deg"]
+        if abs(delta) <= 20.0:
+            tpl = {
+                "fr": f"Depuis votre position, votre Qibla est en direction de {icon} {name} (à {dist} m)",
+                "en": f"From your position, your Qibla is directly toward {icon} {name} ({dist} m away)",
+                "ar": f"من موقعك الحالي، اتجاه القبلة مباشرة نحو {icon} {name} (على بُعد {dist} م)",
+                "es": f"Desde tu posición, la Qibla está en dirección a {icon} {name} (a {dist} m)",
+                "pt": f"Da sua posição, a Qibla está na direção de {icon} {name} (a {dist} m)",
+                "de": f"Von Ihrem Standort aus zeigt die Qibla Richtung {icon} {name} ({dist} m)",
+                "it": f"Dalla tua posizione, la Qibla è in direzione di {icon} {name} (a {dist} m)",
+                "tr": f"Konumunuzdan Kıble doğrudan {icon} {name} yönündedir ({dist} m)",
+                "id": f"Dari posisi Anda, arah Kiblat lurus menuju {icon} {name} ({dist} m)",
+                "ru": f"От вашего места Кибла направлена к {icon} {name} ({dist} м)",
+                "zh": f"从您当前位置出发，麦加朝向正对 {icon} {name}（距 {dist} 米）",
+                "ja": f"現在地からのキブラは {icon} {name}（{dist}m先）の方向です",
+                "ko": f"현재 위치에서 키블라는 {icon} {name}({dist}m) 방향입니다",
+            }
+            return tpl.get(l, tpl["en"])
+        # Landmark légèrement à droite (delta > 0) -> Qibla juste à sa gauche ; sinon juste à sa droite
+        if delta > 0:
+            tpl = {
+                "fr": f"Regardez vers {icon} {name} ({dist} m) : votre Qibla est juste à sa gauche",
+                "en": f"Look toward {icon} {name} ({dist} m): your Qibla is just to its left",
+                "ar": f"انظر باتجاه {icon} {name} ({dist} م): القبلة إلى يساره قليلاً",
+                "es": f"Mira hacia {icon} {name} ({dist} m): la Qibla está justo a su izquierda",
+                "pt": f"Olhe para {icon} {name} ({dist} m): a Qibla está logo à esquerda",
+                "de": f"Schauen Sie Richtung {icon} {name} ({dist} m): Qibla liegt leicht links",
+                "it": f"Guarda verso {icon} {name} ({dist} m): la Qibla è subito a sinistra",
+                "tr": f"{icon} {name} ({dist} m) yönüne bakın: Kıble hemen solundadır",
+                "id": f"Hadap ke {icon} {name} ({dist} m): Kiblat tepat di sebelah kirinya",
+                "ru": f"Посмотрите на {icon} {name} ({dist} м): Кибла чуть левее",
+                "zh": f"面向 {icon} {name}（{dist}米）：朝向在其左侧一点",
+                "ja": f"{icon} {name}（{dist}m）を向くと、キブラはすぐ左です",
+                "ko": f"{icon} {name}({dist}m)을 바라보면 키블라는 바로 왼쪽입니다",
+            }
+            return tpl.get(l, tpl["en"])
+        tpl = {
+            "fr": f"Regardez vers {icon} {name} ({dist} m) : votre Qibla est juste à sa droite",
+            "en": f"Look toward {icon} {name} ({dist} m): your Qibla is just to its right",
+            "ar": f"انظر باتجاه {icon} {name} ({dist} م): القبلة إلى يمينه قليلاً",
+            "es": f"Mira hacia {icon} {name} ({dist} m): la Qibla está justo a su derecha",
+            "pt": f"Olhe para {icon} {name} ({dist} m): a Qibla está logo à direita",
+            "de": f"Schauen Sie Richtung {icon} {name} ({dist} m): Qibla liegt leicht rechts",
+            "it": f"Guarda verso {icon} {name} ({dist} m): la Qibla è subito a destra",
+            "tr": f"{icon} {name} ({dist} m) yönüne bakın: Kıble hemen sağındadır",
+            "id": f"Hadap ke {icon} {name} ({dist} m): Kiblat tepat di sebelah kanannya",
+            "ru": f"Посмотрите на {icon} {name} ({dist} м): Кибла чуть правее",
+            "zh": f"面向 {icon} {name}（{dist}米）：朝向在其右侧一点",
+            "ja": f"{icon} {name}（{dist}m）を向くと、キブラはすぐ右です",
+            "ko": f"{icon} {name}({dist}m)을 바라보면 키블라는 바로 오른쪽입니다",
+        }
+        return tpl.get(l, tpl["en"])
+
+    if street:
+        return (
+            f"Depuis {street}, suivez le trait vert directement vers la Kaaba (La Mecque)."
+            if l == "fr"
+            else f"From {street}, follow the green line straight toward the Kaaba (Makkah)."
+        )
+    return (
+        "Votre rue exacte au centre — suivez le trait vert directement vers la Kaaba (La Mecque)."
+        if l == "fr"
+        else "Your exact street at center — follow the green line straight to the Kaaba (Makkah)."
+    )
+
+
+@app.get("/qibla/landmarks")
+async def qibla_landmarks(
+    lat: float = Query(..., ge=-90, le=90),
+    lon: float = Query(..., ge=-180, le=180),
+    lang: str = Query("fr"),
+):
+    """
+    Récupère les vrais lieux proches du quartier (mosquées, pharmacies, boulangeries, restaurants,
+    commerces, cliniques, écoles, banques) autour de la position GPS et identifie le repère
+    le plus proche aligné sur la direction exacte de la Qibla (La Mecque).
+    """
+    lcode = (lang or "fr").lower()[:2]
+    is_en = lcode != "fr"
+    ckey = (round(lat, 4), round(lon, 4), lcode)
+    now_ts = time.time()
+    cached = _QIBLA_LANDMARKS_CACHE.get(ckey)
+    if cached and (now_ts - cached[0]) < 1800:
+        return cached[1]
+
+    qibla_deg, qibla_m = _geo_bearing_and_dist_m(lat, lon, 21.4225, 39.8262)
+    bbox = f"{lon - 0.011:.5f},{lat - 0.011:.5f},{lon + 0.011:.5f},{lat + 0.011:.5f}"
+    headers = {"User-Agent": "WeerWi/6.5 (https://weerwi.app)"}
+
+    async def _photon_reverse(client: httpx.AsyncClient):
+        try:
+            r = await client.get(
+                "https://photon.komoot.io/reverse",
+                params={"lat": f"{lat:.6f}", "lon": f"{lon:.6f}", "radius": 0.9, "limit": 35},
+                headers=headers,
+                timeout=4.5,
+            )
+            if r.status_code == 200:
+                return r.json().get("features") or []
+        except Exception:
+            pass
+        return []
+
+    async def _photon_query(client: httpx.AsyncClient, q: str, osm_tag: str | None = None):
+        try:
+            params = {"q": q, "lat": f"{lat:.6f}", "lon": f"{lon:.6f}", "bbox": bbox, "limit": 8}
+            if osm_tag:
+                params["osm_tag"] = osm_tag
+            r = await client.get("https://photon.komoot.io/api/", params=params, headers=headers, timeout=4.5)
+            if r.status_code == 200:
+                return r.json().get("features") or []
+        except Exception:
+            pass
+        return []
+
+    # Requêtes parallèles ultra-rapides couvrant mosquées, pharmacies, boulangeries, restaurants, commerces & cliniques
+    queries = (
+        [
+            ("mosquee", None),
+            ("pharmacie", None),
+            ("boulangerie", None),
+            ("restaurant", None),
+            ("clinique", None),
+            ("banque", None),
+        ]
+        if not is_en
+        else [
+            ("mosque", None),
+            ("pharmacy", None),
+            ("bakery", None),
+            ("restaurant", None),
+            ("hospital", None),
+            ("supermarket", None),
+        ]
+    )
+
+    async with httpx.AsyncClient() as client:
+        batches = await asyncio.gather(
+            _photon_reverse(client),
+            *[_photon_query(client, q, tag) for q, tag in queries],
+        )
+
+    reverse_feats = batches[0]
+    street_name = ""
+    for f in reverse_feats:
+        p = f.get("properties") or {}
+        if p.get("osm_key") == "highway" and p.get("name"):
+            sub = p.get("district") or p.get("locality") or p.get("city") or ""
+            street_name = f"{p['name']}, {sub}" if sub and sub.lower() not in p["name"].lower() else p["name"]
+            break
+    if not street_name and reverse_feats:
+        p0 = reverse_feats[0].get("properties") or {}
+        street_name = p0.get("street") or p0.get("district") or p0.get("locality") or p0.get("city") or ""
+
+    seen_names: set[str] = set()
+    landmarks = []
+    for batch in batches:
+        for f in batch:
+            props = f.get("properties") or {}
+            coords = (f.get("geometry") or {}).get("coordinates") or []
+            if len(coords) < 2:
+                continue
+            el_lon, el_lat = float(coords[0]), float(coords[1])
+            raw_name = (props.get("name") or "").strip()
+            if not raw_name:
+                continue
+            cls = _classify_photon_poi(props, is_en=is_en)
+            if not cls:
+                continue
+            cat_key, icon, color_hex, cat_label = cls
+            brg, dist_m = _geo_bearing_and_dist_m(lat, lon, el_lat, el_lon)
+            if dist_m > 950:
+                continue
+            dedup_key = f"{cat_key}:{raw_name.lower()}:{round(el_lat, 4)}:{round(el_lon, 4)}"
+            if dedup_key in seen_names:
+                continue
+            seen_names.add(dedup_key)
+            delta = ((brg - qibla_deg + 540.0) % 360.0) - 180.0
+            landmarks.append({
+                "name": raw_name[:34],
+                "category": cat_key,
+                "category_label": cat_label,
+                "icon": icon,
+                "color": color_hex,
+                "lat": round(el_lat, 6),
+                "lon": round(el_lon, 6),
+                "distance_m": dist_m,
+                "bearing_deg": round(brg, 1),
+                "qibla_delta_deg": round(delta, 1),
+                "on_qibla_line": abs(delta) <= 24.0,
+            })
+
+    # Priorité aux lieux alignés sur la Qibla puis diversité (mosquées, pharmacies, boulangeries, restos) les plus proches
+    landmarks.sort(key=lambda x: (0 if x["on_qibla_line"] else 1, x["distance_m"]))
+    landmarks = landmarks[:24]
+
+    # Sélectionne le meilleur repère réel (avec un vrai nom distinctif) pour guider l'utilisateur vers La Mecque
+    generic_names = {"restaurant", "pharmacie", "pharmacy", "boulangerie", "bakery", "mosquée", "mosque", "commerce"}
+    named_candidates = [x for x in landmarks if x["distance_m"] >= 15]
+    distinct_candidates = [x for x in named_candidates if x["name"].lower() not in generic_names] or named_candidates
+    aligned_pool = [x for x in distinct_candidates if abs(x["qibla_delta_deg"]) <= 24.0]
+    near_pool = [x for x in distinct_candidates if abs(x["qibla_delta_deg"]) <= 55.0]
+    best_lm = None
+    if aligned_pool:
+        best_lm = min(aligned_pool, key=lambda x: abs(x["qibla_delta_deg"]) * 3.5 + x["distance_m"] * 0.25)
+    elif near_pool:
+        best_lm = min(near_pool, key=lambda x: abs(x["qibla_delta_deg"]) * 4.5 + x["distance_m"] * 0.2)
+    elif distinct_candidates:
+        best_lm = min(distinct_candidates, key=lambda x: abs(x["qibla_delta_deg"]))
+
+    res = {
+        "qibla_deg": round(qibla_deg, 1),
+        "distance_km": round(qibla_m / 1000.0),
+        "street": street_name,
+        "qibla_landmark": best_lm,
+        "qibla_guidance": _format_qibla_landmark_guidance(best_lm, street_name, lcode),
+        "landmarks": landmarks,
+        "count": len(landmarks),
+    }
+    _QIBLA_LANDMARKS_CACHE[ckey] = (now_ts, res)
+    return res
 
 
 @app.get("/health")
