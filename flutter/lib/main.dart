@@ -59,6 +59,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   DialCountry _dialCountry = kWestAfricaDialCodes[0];
   String? _preferredCountryCode;
   String _lang = 'fr';
+  bool _langManuallyChosen = false;
+  String _notifLangLabel = '';
 
   bool get _isEn => _lang == 'en';
   String _tr(String fr, String en) => _isEn ? en : fr;
@@ -66,7 +68,10 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
 
   void _setLanguage(String newLang) {
     if (_lang == newLang) return;
-    setState(() => _lang = newLang);
+    setState(() {
+      _lang = newLang;
+      _langManuallyChosen = true;
+    });
     if (_stage == _AppStage.ready) {
       _loadAllForCurrentCity();
     }
@@ -433,6 +438,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       setState(() {
         _city = detected;
         _lang = autoLang;
+        _langManuallyChosen = false;
+        _notifUnread = true;
         _countryCities = parsedCities;
         _regionCount = (info['region_count'] as int?) ?? 14;
         _stage = _AppStage.ready;
@@ -624,10 +631,20 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   Future<void> _loadNotificationsFeed() async {
     setState(() => _loadingNotifFeed = true);
     try {
-      final res = await Api.notificationsFeed(lang: _lang, city: _city, date: _date);
+      // Par défaut, laisse le serveur choisir automatiquement la langue officielle du pays (13 langues mondiales).
+      // Si l'utilisateur a manuellement forcé FR/EN dans le sélecteur, on respecte son choix.
+      final res = await Api.notificationsFeed(
+        lang: _langManuallyChosen ? _lang : null,
+        city: _city,
+        date: _date,
+      );
       final alerts = ((res['alerts'] as List?) ?? []).cast<Map<String, dynamic>>();
+      final nLangName = (res['notification_lang_name'] as String?) ?? '';
       if (mounted) {
-        setState(() => _notifFeed = alerts);
+        setState(() {
+          _notifFeed = alerts;
+          if (nLangName.isNotEmpty) _notifLangLabel = nLangName;
+        });
         // Déclenche automatiquement une notification système push discrète aux abonnés (1 fois par session)
         if (_notifSubscribed && _notifUnread && alerts.isNotEmpty) {
           _notifUnread = false;
@@ -1696,6 +1713,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     final col = levelColor(n['level'] as String?);
     final cat = (n['category'] as String?) ?? '';
     final isWeather = cat.startsWith('country_weather') || cat == 'weather_turbulence';
+    final isRtl = (n['rtl'] as bool?) == true;
+    final textDir = isRtl ? TextDirection.rtl : TextDirection.ltr;
     return Positioned(
       top: 8,
       left: 10,
@@ -1756,18 +1775,28 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                         ],
                       ),
                       const SizedBox(height: 2),
-                      Text(
-                        (n['title'] as String?) ?? 'WeerWi',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: col, fontSize: 11.5, fontWeight: FontWeight.w900),
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        (n['body'] as String?) ?? '',
-                        maxLines: 4,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: Colors.white, fontSize: 11, height: 1.35),
+                      Directionality(
+                        textDirection: textDir,
+                        child: Column(
+                          crossAxisAlignment: isRtl ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              (n['title'] as String?) ?? 'WeerWi',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: isRtl ? TextAlign.right : TextAlign.left,
+                              style: TextStyle(color: col, fontSize: 11.5, fontWeight: FontWeight.w900),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              (n['body'] as String?) ?? '',
+                              maxLines: 4,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: isRtl ? TextAlign.right : TextAlign.left,
+                              style: const TextStyle(color: Colors.white, fontSize: 11, height: 1.35),
+                            ),
+                          ],
+                        ),
                       ),
                     ],
                   ),
@@ -2546,8 +2575,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                       ),
                       Text(
                         _tr(
-                          'Météo en direct & vigilances ($_countryLabel · 195 pays)',
-                          'Live weather & warnings ($_countryLabel · 195 countries)',
+                          'Météo en direct & vigilances ($_countryLabel · ${_notifLangLabel.isNotEmpty ? _notifLangLabel : '195 pays'})',
+                          'Live weather & warnings ($_countryLabel · ${_notifLangLabel.isNotEmpty ? _notifLangLabel : '195 countries'})',
                         ),
                         style: const TextStyle(color: Colors.white54, fontSize: 10),
                       ),
@@ -2963,8 +2992,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                       ),
                       Text(
                         _tr(
-                          'Météo en direct & vigilances ($_countryLabel · 195 pays)',
-                          'Live weather & warnings ($_countryLabel · 195 countries)',
+                          'Météo en direct & vigilances ($_countryLabel · ${_notifLangLabel.isNotEmpty ? _notifLangLabel : '195 pays'})',
+                          'Live weather & warnings ($_countryLabel · ${_notifLangLabel.isNotEmpty ? _notifLangLabel : '195 countries'})',
                         ),
                         style: const TextStyle(color: Colors.white54, fontSize: 10),
                       ),

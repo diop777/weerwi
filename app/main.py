@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 import astro
+import notif_i18n
 
 # Stockage en mémoire des codes de vérification OTP (contact -> code à 6 chiffres)
 _OTP_STORE: dict[str, str] = {}
@@ -172,25 +173,28 @@ async def _build_country_weather_bundle(
     city: str,
     lat: float,
     lon: float,
-    lang: str = "fr",
+    lang: str | None = None,
 ) -> dict:
     """
     Scanne la météo en direct de la localité et des grandes régions du pays de l'utilisateur
-    (valable pour tous les 195 pays des 5 continents) et génère les notifications push automatiques :
-      - Bulletin météo quotidien du pays & de la ville
+    (valable pour tous les 195 pays des 5 continents) et génère les notifications push automatiques
+    dans la langue officielle du pays (13 langues mondiales : FR, EN, AR, ES, PT, DE, IT, TR, ID, RU, ZH, JA, KO) :
       - Alerte vigilance météo (orage, fortes pluies, canicule, gel/neige, vents violents, UV extrême)
+      - Bulletin météo quotidien du pays & de la ville
     """
     cc = (country_code or "SN").upper()
-    resolved_lang = astro.resolve_lang(lang, cc)
-    is_en = resolved_lang == "en"
-    cache_key = (cc, round(lat, 2), round(lon, 2), resolved_lang)
+    notif_lang = notif_i18n.country_notification_lang(cc, lang)
+    astro_lang = "fr" if notif_lang == "fr" else "en"
+    is_rtl = notif_lang in notif_i18n.RTL_LANGS
+    lang_name = notif_i18n.LANG_DISPLAY_NAMES.get(notif_lang, notif_lang)
+    cache_key = (cc, round(lat, 2), round(lon, 2), notif_lang)
     now_ts = dt.datetime.now(dt.timezone.utc).timestamp()
     cached = _WEATHER_ALERTS_CACHE.get(cache_key)
     if cached and (now_ts - cached[0]) < 900:
         return cached[1]
 
     cat = astro.COUNTRIES_CATALOG.get(cc, astro.COUNTRIES_CATALOG["SN"])
-    cname = astro.country_display_name(cat["code"], cat["name"], lang=resolved_lang)
+    cname = astro.country_display_name(cat["code"], cat["name"], lang=astro_lang)
     flag = cat["flag"]
 
     # Sélectionne jusqu'à 3 régions représentatives du pays (en plus de la localité actuelle)
@@ -208,7 +212,7 @@ async def _build_country_weather_bundle(
                 continue
             sample_points.append({
                 "name": loc["name"].split(" (")[0],
-                "region": astro.translate_region_name(reg["region"], lang=resolved_lang),
+                "region": astro.translate_region_name(reg["region"], lang=astro_lang),
                 "lat": loc["lat"],
                 "lon": loc["lon"],
                 "is_primary": False,
@@ -225,7 +229,7 @@ async def _build_country_weather_bundle(
     for p, wx in zip(sample_points, wx_list):
         if not wx:
             continue
-        icon, cond = _wmo_condition(wx.get("weather_code"), lang=resolved_lang)
+        icon, cond = notif_i18n.wmo_condition_i18n(wx.get("weather_code"), lang=notif_lang)
         regional_weather.append({
             "name": p["name"],
             "region": p["region"],
@@ -243,30 +247,26 @@ async def _build_country_weather_bundle(
             "country_code": cc,
             "country_name": cname,
             "flag": flag,
+            "lang": notif_lang,
+            "lang_name": lang_name,
+            "rtl": is_rtl,
             "level": "good",
-            "title": (
-                f"🌤️ Weather Update • {flag} {cname} ({city})"
-                if is_en else
-                f"🌤️ Bulletin Météo • {flag} {cname} ({city})"
-            ),
-            "body": (
-                f"Automatic country weather monitoring is active for {city} ({cname}). Live data will refresh automatically."
-                if is_en else
-                f"La veille météorologique automatique est active pour {city} ({cname}). Les données en direct s'actualiseront automatiquement."
-            ),
+            "title": notif_i18n.t_notif(notif_lang, "wx_fallback_title", flag=flag, country=cname, city=city),
+            "body": notif_i18n.t_notif(notif_lang, "wx_fallback_body", city=city, country=cname),
             "date": today_iso,
         }
-        res = {
+        return {
             "country_code": cc,
             "country_name": cname,
             "flag": flag,
             "city": city,
-            "lang": resolved_lang,
+            "lang": notif_lang,
+            "lang_name": lang_name,
+            "rtl": is_rtl,
             "has_warning": False,
             "regional_weather": [],
             "alerts": [fallback_alert],
         }
-        return res
 
     primary = regional_weather[0]
     p_icon = primary["icon"]
@@ -280,7 +280,7 @@ async def _build_country_weather_bundle(
     clouds = primary.get("cloud_cover")
 
     # 1. Détection automatique des vigilances météo sur l'ensemble des régions scannées du pays
-    hazards: list[tuple[int, str, str, str]] = []  # (severity, level, title_tag, detail)
+    hazards: list[tuple[int, str, str, str]] = []
     for rw in regional_weather:
         wname = rw["name"]
         dc = int(rw.get("daily_code") or rw.get("weather_code") or 0)
@@ -294,57 +294,45 @@ async def _build_country_weather_bundle(
         if dc in (95, 96, 99):
             hazards.append((
                 4, "bad",
-                "⛈️ Thunderstorm Alert" if is_en else "⛈️ Alerte Orage",
-                f"{wname}: thunderstorms forecast ({ppr:.0f}% rain prob., gusts {gmax:.0f} km/h)."
-                if is_en else
-                f"{wname} : orages prévus ({ppr:.0f} % risque de pluie, rafales {gmax:.0f} km/h).",
+                notif_i18n.t_notif(notif_lang, "haz_storm_tag"),
+                notif_i18n.t_notif(notif_lang, "haz_storm_det", city=wname, pprob=f"{ppr:.0f}", gusts=f"{gmax:.0f}"),
             ))
         elif psum >= 15.0 or ppr >= 75 or dc in (65, 82):
             hazards.append((
                 3, "bad" if psum >= 25.0 else "maybe",
-                "🌧️ Heavy Rain Alert" if is_en else "🌧️ Alerte Fortes Pluies",
-                f"{wname}: rain expected ({psum:.1f} mm, {ppr:.0f}% prob.)."
-                if is_en else
-                f"{wname} : pluies attendues ({psum:.1f} mm, {ppr:.0f} % de probabilité).",
+                notif_i18n.t_notif(notif_lang, "haz_rain_tag"),
+                notif_i18n.t_notif(notif_lang, "haz_rain_det", city=wname, psum=f"{psum:.1f}", pprob=f"{ppr:.0f}"),
             ))
         if tmax is not None and tmax >= 38.0:
             hazards.append((
                 3, "bad" if tmax >= 41.0 else "maybe",
-                "🌡️ Heatwave Alert" if is_en else "🌡️ Alerte Forte Chaleur / Canicule",
-                f"{wname}: peak temperature up to {tmax:.0f}°C today — stay hydrated."
-                if is_en else
-                f"{wname} : pics de chaleur jusqu'à {tmax:.0f} °C aujourd'hui — pensez à vous hydrater.",
+                notif_i18n.t_notif(notif_lang, "haz_heat_tag"),
+                notif_i18n.t_notif(notif_lang, "haz_heat_det", city=wname, tmax=f"{tmax:.0f}"),
             ))
         if (tmin is not None and tmin <= 0.0) or dc in (71, 73, 75, 77, 85, 86):
             hazards.append((
                 3, "maybe",
-                "❄️ Freeze / Snow Alert" if is_en else "❄️ Alerte Gel / Neige",
-                f"{wname}: freezing conditions down to {tmin:.0f}°C."
-                if is_en else
-                f"{wname} : températures hivernales jusqu'à {tmin:.0f} °C.",
+                notif_i18n.t_notif(notif_lang, "haz_freeze_tag"),
+                notif_i18n.t_notif(notif_lang, "haz_freeze_det", city=wname, tmin=f"{tmin:.0f}"),
             ))
         if gmax >= 50.0:
             hazards.append((
                 2, "maybe",
-                "💨 Strong Wind Alert" if is_en else "💨 Alerte Vents Violents",
-                f"{wname}: strong gusts up to {gmax:.0f} km/h."
-                if is_en else
-                f"{wname} : fortes rafales attendues jusqu'à {gmax:.0f} km/h.",
+                notif_i18n.t_notif(notif_lang, "haz_wind_tag"),
+                notif_i18n.t_notif(notif_lang, "haz_wind_det", city=wname, gusts=f"{gmax:.0f}"),
             ))
         if uv >= 9.0:
             hazards.append((
                 1, "maybe",
-                "☀️ Extreme UV Alert" if is_en else "☀️ Indice UV Très Élevé",
-                f"{wname}: UV index reaching {uv:.1f} — avoid midday sun exposure."
-                if is_en else
-                f"{wname} : indice UV atteignant {uv:.1f} — protégez-vous aux heures chaudes.",
+                notif_i18n.t_notif(notif_lang, "haz_uv_tag"),
+                notif_i18n.t_notif(notif_lang, "haz_uv_det", city=wname, uv=f"{uv:.1f}"),
             ))
 
     alerts = []
     has_warning = len(hazards) > 0
     if hazards:
         hazards.sort(key=lambda h: h[0], reverse=True)
-        top_sev, top_lvl, top_tag, _ = hazards[0]
+        _, top_lvl, top_tag, _ = hazards[0]
         details = " · ".join(dict.fromkeys(h[3] for h in hazards[:2]))
         alerts.append({
             "id": "country_weather_warning",
@@ -352,13 +340,16 @@ async def _build_country_weather_bundle(
             "country_code": cc,
             "country_name": cname,
             "flag": flag,
+            "lang": notif_lang,
+            "lang_name": lang_name,
+            "rtl": is_rtl,
             "level": top_lvl,
             "title": f"{top_tag} • {flag} {cname}",
             "body": details,
             "date": today_iso,
         })
 
-    # 2. Bulletin météo quotidien automatique du pays (toujours généré pour les 195 pays)
+    # 2. Bulletin météo quotidien automatique du pays (dans la langue du pays)
     t_str = f"{t_now:.0f}°C" if t_now is not None else "—"
     minmax = f"{t_min:.0f}°/{t_max:.0f}°C" if (t_min is not None and t_max is not None) else ""
     w_str = f"{wind:.0f} km/h" if wind is not None else "—"
@@ -369,10 +360,7 @@ async def _build_country_weather_bundle(
         for rw in regional_weather[1:3]
         if rw.get("temp") is not None
     ]
-    extra_reg = (
-        (" · " + ("Other regions: " if is_en else "Autres régions : ") + ", ".join(other_summaries))
-        if other_summaries else ""
-    )
+    extra_reg = (notif_i18n.t_notif(notif_lang, "other_regs") + ", ".join(other_summaries)) if other_summaries else ""
 
     daily_alert = {
         "id": "country_weather_daily",
@@ -380,17 +368,12 @@ async def _build_country_weather_bundle(
         "country_code": cc,
         "country_name": cname,
         "flag": flag,
+        "lang": notif_lang,
+        "lang_name": lang_name,
+        "rtl": is_rtl,
         "level": "good" if not has_warning else "maybe",
-        "title": (
-            f"{p_icon} Weather {flag} {cname} • {city}: {t_str} ({p_cond})"
-            if is_en else
-            f"{p_icon} Météo {flag} {cname} • {city} : {t_str} ({p_cond})"
-        ),
-        "body": (
-            f"Today in {city}: {minmax}, rain prob. {p_prob:.0f}%, wind {w_str}, humidity {h_str}, clouds {c_str}{extra_reg}."
-            if is_en else
-            f"Aujourd'hui à {city} : {minmax}, pluie {p_prob:.0f} %, vent {w_str}, humidité {h_str}, nuages {c_str}{extra_reg}."
-        ),
+        "title": notif_i18n.t_notif(notif_lang, "wx_title", icon=p_icon, flag=flag, country=cname, city=city, temp=t_str, cond=p_cond),
+        "body": notif_i18n.t_notif(notif_lang, "wx_body", city=city, minmax=minmax, pprob=f"{p_prob:.0f}", wind=w_str, hum=h_str, clouds=c_str, extra=extra_reg),
         "date": today_iso,
     }
     alerts.append(daily_alert)
@@ -400,7 +383,9 @@ async def _build_country_weather_bundle(
         "country_name": cname,
         "flag": flag,
         "city": city,
-        "lang": resolved_lang,
+        "lang": notif_lang,
+        "lang_name": lang_name,
+        "rtl": is_rtl,
         "has_warning": has_warning,
         "primary": primary,
         "regional_weather": regional_weather,
@@ -547,16 +532,15 @@ async def weather_alerts(
     lang: Optional[str] = Query(None),
 ):
     """
-    Notifications météorologiques automatiques en direct pour N'IMPORTE QUEL des 195 pays du monde :
-    bulletin quotidien local + scan des régions du pays + alertes vigilance (orages, fortes pluies,
-    canicule, gel/neige, vents violents, indice UV extrême).
+    Notifications météorologiques automatiques en direct pour N'IMPORTE QUEL des 195 pays du monde
+    dans la langue officielle du pays (13 langues mondiales : FR, EN, AR, ES, PT, DE, IT, TR, ID, RU, ZH, JA, KO).
     """
-    return await _build_country_weather_bundle(country_code, city, lat, lon, lang or "")
+    return await _build_country_weather_bundle(country_code, city, lat, lon, lang)
 
 
 @app.get("/notifications/feed")
 async def notifications_feed(
-    lang: Optional[str] = Query("fr"),
+    lang: Optional[str] = Query(None),
     date: Optional[str] = None,
     country_code: str = Query("SN"),
     city: str = Query("Dakar"),
@@ -566,18 +550,21 @@ async def notifications_feed(
 ):
     """
     Génère le catalogue complet des notifications scientifiques et météorologiques automatiques
-    envoyées aux abonnés (prêt pour Firebase Cloud Messaging / APNs sur Play Store & App Store) :
-      1. Alertes Météo automatiques du pays de l'abonné (vigilance + bulletin quotidien sur 195 pays)
+    dans la langue officielle du pays de l'abonné (195 pays, 13 langues mondiales) :
+      1. Alertes Météo automatiques du pays de l'abonné (vigilance + bulletin quotidien)
       2. Top 5 mondial des pays les plus favorables (Ramadan, Aïd el-Fitr, Aïd el-Adha, Prochain Hilal)
-      3. Rappel d'observation 30 min avant le coucher du Soleil local (azimut + meilleur moment)
-      4. Alerte Conjonction astronomique (naissance de la Nouvelle Lune)
-      5. Alerte Point Sentinelle national du pays de l'abonné
+      3. Rappel d'observation 30 min avant le coucher du Soleil local
+      4. Alerte Conjonction astronomique (Nouvelle Lune)
+      5. Alerte Point Sentinelle national
       6. Alerte Ciel & Turbulence atmosphérique à l'horizon Ouest
-      7. Rappel Pleine Lune & Jours Blancs (Ayyam al-Bid — 13, 14, 15 du mois hégirien)
+      7. Rappel Pleine Lune & Jours Blancs (Ayyam al-Bid)
     """
     d = _parse_date(date)
-    resolved_lang = astro.resolve_lang(lang, country_code)
-    is_en = resolved_lang == "en"
+    notif_lang = notif_i18n.country_notification_lang(country_code, lang)
+    astro_lang = "fr" if notif_lang == "fr" else "en"
+    is_en = astro_lang == "en"
+    is_rtl = notif_lang in notif_i18n.RTL_LANGS
+    lang_name = notif_i18n.LANG_DISPLAY_NAMES.get(notif_lang, notif_lang)
     off = _offset(utc_offset, lon)
 
     targets = [
@@ -589,25 +576,30 @@ async def notifications_feed(
     ]
     world_results, evening_rep, reg_scan, weather_bundle = await asyncio.gather(
         asyncio.gather(*(
-            asyncio.to_thread(astro.world_top5_analysis, d, hm_code, off_idx, resolved_lang)
+            asyncio.to_thread(astro.world_top5_analysis, d, hm_code, off_idx, astro_lang)
             for (_, hm_code, off_idx) in targets
         )),
-        asyncio.to_thread(astro.evening_report, lat, lon, d, off, resolved_lang),
-        asyncio.to_thread(astro.scan_country_regions, country_code, d, 9, 1, resolved_lang),
-        _build_country_weather_bundle(country_code, city, lat, lon, resolved_lang),
+        asyncio.to_thread(astro.evening_report, lat, lon, d, off, astro_lang),
+        asyncio.to_thread(astro.scan_country_regions, country_code, d, 9, 1, astro_lang),
+        _build_country_weather_bundle(country_code, city, lat, lon, lang),
     )
 
     alerts = []
-    # 0. Notifications Météo Automatiques du Pays (195 pays — vigilance prioritaire + bulletin quotidien)
+    # 0. Notifications Météo Automatiques du Pays (dans la langue officielle du pays)
     for wa in weather_bundle.get("alerts", []):
         alerts.append(wa)
 
     # 1. Notifications Top 5 Mondial (5 continents)
     for (alert_id, hm_code, off_idx), res in zip(targets, world_results):
         notif = dict(res["notification"])
+        if notif_lang not in ("fr", "en"):
+            notif["title"] = f"{notif_i18n.t_notif(notif_lang, 'top5_prefix')} • {res.get('hijri_target', '')}"
         notif.update({
             "id": alert_id,
             "category": "world_top5_hilal",
+            "lang": notif_lang,
+            "lang_name": lang_name,
+            "rtl": is_rtl,
             "hijri_month_code": hm_code,
             "day_offset": off_idx,
             "total_countries_scanned": res["total_countries_scanned"],
@@ -625,36 +617,26 @@ async def notifications_feed(
     alerts.append({
         "id": "sunset_reminder",
         "category": "sunset_observation_reminder",
+        "lang": notif_lang,
+        "lang_name": lang_name,
+        "rtl": is_rtl,
         "level": evening_rep.get("badge_level", "maybe"),
-        "title": (
-            f"🌅 Observation Reminder • {city} (Sunset {sunset_str})"
-            if is_en else
-            f"🌅 Rappel d'observation • {city} (Coucher Soleil {sunset_str})"
-        ),
-        "body": (
-            f"Sunset in {city} at {sunset_str}. Look toward {card} (azimuth {az}°). {evening_rep.get('badge_text', '')}."
-            if is_en else
-            f"Coucher du Soleil à {city} à {sunset_str}. Regardez vers {card} (azimut {az}°). {evening_rep.get('badge_text', '')}."
-        ),
+        "title": notif_i18n.t_notif(notif_lang, "sunset_title", city=city, sunset=sunset_str),
+        "body": notif_i18n.t_notif(notif_lang, "sunset_body", city=city, sunset=sunset_str, card=card, az=az, badge=evening_rep.get("badge_text", "")),
         "date": d.isoformat(),
     })
 
     # 3. Alerte Conjonction astronomique (Nouvelle Lune)
-    next_nm = (evening_rep.get("next_new_moon") or "").replace("T", " at " if is_en else " à ")
+    next_nm = (evening_rep.get("next_new_moon") or "").replace("T", " ")
     alerts.append({
         "id": "conjunction_alert",
         "category": "astronomical_conjunction",
+        "lang": notif_lang,
+        "lang_name": lang_name,
+        "rtl": is_rtl,
         "level": "maybe",
-        "title": (
-            "🌑 Upcoming Astronomical Conjunction (New Moon)"
-            if is_en else
-            "🌑 Prochaine Conjonction Astronomique (Nouvelle Lune)"
-        ),
-        "body": (
-            f"Exact New Moon conjunction occurs on {next_nm}. Crescent sighting opens after sunset on the following evening."
-            if is_en else
-            f"La conjonction exacte aura lieu le {next_nm}. L'observation du nouveau croissant débutera dès le coucher du Soleil suivant."
-        ),
+        "title": notif_i18n.t_notif(notif_lang, "conj_title"),
+        "body": notif_i18n.t_notif(notif_lang, "conj_body", dt=next_nm),
         "date": d.isoformat(),
     })
 
@@ -663,17 +645,12 @@ async def notifications_feed(
     alerts.append({
         "id": "national_sentinel",
         "category": "national_sentinel",
+        "lang": notif_lang,
+        "lang_name": lang_name,
+        "rtl": is_rtl,
         "level": reg_scan.get("rule_level", "good"),
-        "title": (
-            f"🏆 National Sentinel ({reg_scan.get('country_name', '')}) • {reg_scan.get('hijri_target', '')}"
-            if is_en else
-            f"🏆 Point Sentinelle ({reg_scan.get('country_name', '')}) • {reg_scan.get('hijri_target', '')}"
-        ),
-        "body": (
-            f"Most favorable point: {sen.get('name', city)} ({sen.get('region', '')}) — {sen.get('verdict_text', '')} (Odeh V={sen.get('odeh_v', '—')})."
-            if is_en else
-            f"Point le plus favorable : {sen.get('name', city)} ({sen.get('region', '')}) — {sen.get('verdict_text', '')} (Odeh V={sen.get('odeh_v', '—')})."
-        ),
+        "title": notif_i18n.t_notif(notif_lang, "sent_title", country=reg_scan.get("country_name", ""), hijri=reg_scan.get("hijri_target", "")),
+        "body": notif_i18n.t_notif(notif_lang, "sent_body", loc=sen.get("name", city), reg=sen.get("region", ""), v=sen.get("odeh_v", "—")),
         "date": reg_scan.get("date", d.isoformat()),
     })
 
@@ -681,6 +658,9 @@ async def notifications_feed(
     alerts.append({
         "id": "weather_turbulence",
         "category": "weather_turbulence",
+        "lang": astro_lang,
+        "lang_name": lang_name,
+        "rtl": False,
         "level": "maybe" if (evening_rep.get("altitude_deg") or 0) < 6 else "good",
         "title": (
             f"🌪️ Sky & Horizon Turbulence • {city}"
@@ -696,25 +676,25 @@ async def notifications_feed(
     days_to_white = (13 - hd) if hd <= 13 else (30 - hd + 13)
     white_start = d + dt.timedelta(days=days_to_white)
     white_end = white_start + dt.timedelta(days=2)
+    ws_str = astro.fr_date(white_start, with_day=False, lang=astro_lang)
+    we_str = astro.fr_date(white_end, with_day=False, lang=astro_lang)
     alerts.append({
         "id": "white_days_full_moon",
         "category": "white_days_full_moon",
+        "lang": notif_lang,
+        "lang_name": lang_name,
+        "rtl": is_rtl,
         "level": "good",
-        "title": (
-            "🌕 White Days (Ayyam al-Bid) & Full Moon Reminder"
-            if is_en else
-            "🌕 Rappel Jours Blancs (Ayyam al-Bid) & Pleine Lune"
-        ),
-        "body": (
-            f"The 3 White Days (13th, 14th, 15th of the lunar month) run from {astro.fr_date(white_start, with_day=False, lang='en')} to {astro.fr_date(white_end, with_day=False, lang='en')}."
-            if is_en else
-            f"Les 3 Jours Blancs (13e, 14e et 15e jours du mois lunaire) auront lieu du {astro.fr_date(white_start, with_day=False, lang='fr')} au {astro.fr_date(white_end, with_day=False, lang='fr')}."
-        ),
+        "title": notif_i18n.t_notif(notif_lang, "white_title"),
+        "body": notif_i18n.t_notif(notif_lang, "white_body", start=ws_str, end=we_str),
         "date": white_start.isoformat(),
     })
 
     return {
-        "lang": resolved_lang,
+        "lang": notif_lang,
+        "notification_lang": notif_lang,
+        "notification_lang_name": lang_name,
+        "rtl": is_rtl,
         "total_countries_monitored": world_results[0]["total_countries_scanned"] if world_results else 195,
         "continents_count": 5,
         "categories": [

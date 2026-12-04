@@ -440,26 +440,26 @@ class Api {
 
   static Future<Map<String, dynamic>> weatherAlerts({
     required City city,
-    required String lang,
+    String? lang,
   }) async {
-    final r = await http
-        .get(buildUri('/weather/alerts', {
-          'country_code': city.countryCode,
-          'city': city.name,
-          'lat': '${city.lat}',
-          'lon': '${city.lon}',
-          'lang': lang,
-        }))
-        .timeout(const Duration(seconds: 20));
+    final q = <String, String>{
+      'country_code': city.countryCode,
+      'city': city.name,
+      'lat': '${city.lat}',
+      'lon': '${city.lon}',
+    };
+    if (lang != null && lang.isNotEmpty) q['lang'] = lang;
+    final r = await http.get(buildUri('/weather/alerts', q)).timeout(const Duration(seconds: 20));
     return _decode(r);
   }
 
   static Future<Map<String, dynamic>> notificationsFeed({
-    required String lang,
+    String? lang,
     City? city,
     DateTime? date,
   }) async {
-    final q = <String, String>{'lang': lang};
+    final q = <String, String>{};
+    if (lang != null && lang.isNotEmpty) q['lang'] = lang;
     if (date != null) q['date'] = isoDate(date);
     if (city != null) {
       q['country_code'] = city.countryCode;
