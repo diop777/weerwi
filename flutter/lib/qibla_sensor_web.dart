@@ -12,10 +12,13 @@ external void _jsStart(JSFunction callback);
 @JS('weerwiCompass.requestPermission')
 external JSPromise<JSBoolean>? _jsRequestPermission();
 
+@JS('weerwiCompass.locateBrowser')
+external JSPromise<JSString>? _jsLocateBrowser();
+
 @JS('weerwiCompass.stop')
 external void _jsStop();
 
-/// Pont matériel Web vers deviceorientationabsolute / deviceorientation / AbsoluteOrientationSensor.
+/// Pont matériel Web vers deviceorientationabsolute / deviceorientation / AbsoluteOrientationSensor & Geolocation.
 class QiblaWebSensor {
   static bool isSecureContext() {
     try {
@@ -53,6 +56,22 @@ class QiblaWebSensor {
       return res.toDart;
     } catch (_) {
       return false;
+    }
+  }
+
+  static Future<(double, double)?> locateBrowser() async {
+    try {
+      final p = _jsLocateBrowser();
+      if (p == null) return null;
+      final raw = (await p.toDart).toDart;
+      if (raw.isEmpty || !raw.contains(',')) return null;
+      final parts = raw.split(',');
+      final lat = double.tryParse(parts[0]);
+      final lon = double.tryParse(parts[1]);
+      if (lat == null || lon == null) return null;
+      return (lat, lon);
+    } catch (_) {
+      return null;
     }
   }
 

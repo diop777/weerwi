@@ -62,6 +62,7 @@ enum _PhoneModal {
   legalInfo,
   deleteAccountConfirm,
   qiblaFinder,
+  qiblaMapFullScreen,
 }
 
 class HomeScreen extends StatefulWidget {
@@ -233,6 +234,10 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   bool _wasQiblaAligned = false;
   bool _compassPermissionRequested = false;
   int _qiblaMode = 0; // 0: Boussole directe, 1: Soleil/Lune (sans boussole), 2: Carte rue → Mecque (sans boussole)
+  int _qiblaMapZoom = 17; // Zoom rues & immeubles en plein écran (15..18)
+  double? _qiblaLiveLat;
+  double? _qiblaLiveLon;
+  bool _qiblaLocating = false;
   DateTime _nowUtc = DateTime.now().toUtc();
   Timer? _clockTimer;
 
@@ -2166,6 +2171,13 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       case _PhoneModal.qiblaFinder:
         content = _buildQiblaFinderModalCard();
         break;
+      case _PhoneModal.qiblaMapFullScreen:
+        return Positioned.fill(
+          child: Directionality(
+            textDirection: isRtlLang(_lang) ? TextDirection.rtl : TextDirection.ltr,
+            child: _buildQiblaFullScreenMapOverlay(),
+          ),
+        );
       case _PhoneModal.none:
         return const SizedBox.shrink();
     }
@@ -3962,9 +3974,60 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     }
   }
 
-  Widget _buildQiblaStreetMapWidget(double lat, double lon, double qiblaDeg) {
-    // Calcul exact des tuiles OpenStreetMap (zoom 16 = rues & immeubles du quartier)
-    const int zoom = 16;
+  double _computeQiblaDeg(double lat, double lon) {
+    const kaabaLat = 21.4225 * math.pi / 180.0;
+    const kaabaLon = 39.8262 * math.pi / 180.0;
+    final latR = lat * math.pi / 180.0;
+    final lonR = lon * math.pi / 180.0;
+    final dlon = kaabaLon - lonR;
+    final y = math.sin(dlon) * math.cos(kaabaLat);
+    final x = math.cos(latR) * math.sin(kaabaLat) - math.sin(latR) * math.cos(kaabaLat) * math.cos(dlon);
+    return (math.atan2(y, x) * 180.0 / math.pi + 360.0) % 360.0;
+  }
+
+  Future<void> _locateForQiblaMap() async {
+    if (_qiblaLocating) return;
+    setState(() => _qiblaLocating = true);
+    try {
+      double? lat;
+      double? lon;
+      if (kIsWeb) {
+        final res = await QiblaWebSensor.locateBrowser();
+        if (res != null) {
+          lat = res.$1;
+          lon = res.$2;
+        }
+      } else {
+        var perm = await Geolocator.checkPermission();
+        if (perm == LocationPermission.denied) {
+          perm = await Geolocator.requestPermission();
+        }
+        if (perm == LocationPermission.whileInUse || perm == LocationPermission.always) {
+          final pos = await Geolocator.getCurrentPosition(
+            locationSettings: const LocationSettings(accuracy: LocationAccuracy.high),
+          ).timeout(const Duration(seconds: 8));
+          lat = pos.latitude;
+          lon = pos.longitude;
+        }
+      }
+      if (mounted && lat != null && lon != null) {
+        setState(() {
+          _qiblaLiveLat = lat;
+          _qiblaLiveLon = lon;
+        });
+      }
+    } catch (_) {} finally {
+      if (mounted) setState(() => _qiblaLocating = false);
+    }
+  }
+
+  Widget _buildOsmTileCanvas({
+    required double lat,
+    required double lon,
+    required double qiblaDeg,
+    required int zoom,
+    required bool fullScreen,
+  }) {
     final n = math.pow(2.0, zoom);
     final latRad = lat * math.pi / 180.0;
     final fx = (lon + 180.0) / 360.0 * n;
@@ -3973,41 +4036,38 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     final ty = fy.floor();
     final subX = (fx - tx) * 256.0;
     final subY = (fy - ty) * 256.0;
-    const double viewSize = 236.0;
-    // Décale la grille 3×3 (768×768) pour placer la position exacte de l'utilisateur au centre du cadre
-    final leftOffset = (viewSize / 2.0) - (256.0 + subX);
-    final topOffset = (viewSize / 2.0) - (256.0 + subY);
 
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(20),
-      child: Container(
-        width: viewSize,
-        height: viewSize,
-        decoration: BoxDecoration(
-          color: const Color(0xFF0E1630),
-          border: Border.all(color: kGreen.withOpacity(0.75), width: 1.8),
-          borderRadius: BorderRadius.circular(20),
-        ),
-        child: Stack(
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final viewW = constraints.maxWidth.isFinite ? constraints.maxWidth : 236.0;
+        final viewH = constraints.maxHeight.isFinite ? constraints.maxHeight : 236.0;
+        final halfCols = ((viewW / 2.0) / 256.0).ceil() + 1;
+        final halfRows = ((viewH / 2.0) / 256.0).ceil() + 1;
+        final totalW = (2 * halfCols + 1) * 256.0;
+        final totalH = (2 * halfRows + 1) * 256.0;
+        final leftOffset = (viewW / 2.0) - (halfCols * 256.0 + subX);
+        final topOffset = (viewH / 2.0) - (halfRows * 256.0 + subY);
+
+        return Stack(
           children: [
             Positioned(
               left: leftOffset,
               top: topOffset,
-              width: 768,
-              height: 768,
+              width: totalW,
+              height: totalH,
               child: ColorFiltered(
                 colorFilter: const ColorFilter.matrix([
-                  0.85, 0, 0, 0, -10,
-                  0, 0.88, 0, 0, -8,
+                  0.88, 0, 0, 0, -6,
+                  0, 0.90, 0, 0, -5,
                   0, 0, 0.96, 0, 4,
                   0, 0, 0, 1, 0,
                 ]),
                 child: Column(
                   children: [
-                    for (int dy = -1; dy <= 1; dy++)
+                    for (int dy = -halfRows; dy <= halfRows; dy++)
                       Row(
                         children: [
-                          for (int dx = -1; dx <= 1; dx++)
+                          for (int dx = -halfCols; dx <= halfCols; dx++)
                             Image.network(
                               'https://tile.openstreetmap.org/$zoom/${tx + dx}/${ty + dy}.png',
                               width: 256,
@@ -4030,23 +4090,285 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                 painter: QiblaMapOverlayPainter(
                   qiblaDeg: qiblaDeg,
                   westLabel: _isEn ? 'W' : 'O',
+                  fullScreen: fullScreen,
                 ),
-              ),
-            ),
-            Positioned(
-              right: 8,
-              bottom: 6,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: const Color(0xCC07091C),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: const Text('© OpenStreetMap', style: TextStyle(color: Colors.white60, fontSize: 8.5)),
               ),
             ),
           ],
+        );
+      },
+    );
+  }
+
+  Widget _buildQiblaStreetMapWidget(double lat, double lon, double qiblaDeg) {
+    final mapLat = _qiblaLiveLat ?? lat;
+    final mapLon = _qiblaLiveLon ?? lon;
+    final mapQDeg = _qiblaLiveLat != null ? _computeQiblaDeg(mapLat, mapLon) : qiblaDeg;
+    const double viewSize = 236.0;
+
+    return GestureDetector(
+      onTap: () {
+        setState(() => _modal = _PhoneModal.qiblaMapFullScreen);
+        _locateForQiblaMap();
+      },
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(20),
+        child: Container(
+          width: viewSize,
+          height: viewSize,
+          decoration: BoxDecoration(
+            color: const Color(0xFF0E1630),
+            border: Border.all(color: kGreen.withOpacity(0.8), width: 1.8),
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: _buildOsmTileCanvas(
+                  lat: mapLat,
+                  lon: mapLon,
+                  qiblaDeg: mapQDeg,
+                  zoom: 16,
+                  fullScreen: false,
+                ),
+              ),
+              // Badge cliquable « Plein écran » en haut à droite
+              Positioned(
+                right: 8,
+                top: 8,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: const Color(0xDD0A0E26),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: kGreen.withOpacity(0.85), width: 1.1),
+                    boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.45), blurRadius: 8)],
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.open_in_full_rounded, color: kGreen, size: 12),
+                      const SizedBox(width: 4),
+                      Text(
+                        _tr('Plein écran', 'Full Screen'),
+                        style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w900),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              Positioned(
+                right: 8,
+                bottom: 6,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: const Color(0xCC07091C),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: const Text('© OpenStreetMap', style: TextStyle(color: Colors.white60, fontSize: 8.5)),
+                ),
+              ),
+            ],
+          ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildQiblaFullScreenMapOverlay() {
+    final mapLat = _qiblaLiveLat ?? _city.lat;
+    final mapLon = _qiblaLiveLon ?? _city.lon;
+    final qDeg = _qiblaLiveLat != null
+        ? _computeQiblaDeg(mapLat, mapLon)
+        : (toD((_eveningData?['qibla'] as Map<String, dynamic>?)?['bearing_deg']) ?? _computeQiblaDeg(mapLat, mapLon));
+    final hasExactGps = _qiblaLiveLat != null;
+
+    return Material(
+      color: const Color(0xFF0A0E26),
+      child: Stack(
+        children: [
+          // Carte plein écran bord-à-bord avec trait vert vers La Mecque
+          Positioned.fill(
+            child: _buildOsmTileCanvas(
+              lat: mapLat,
+              lon: mapLon,
+              qiblaDeg: qDeg,
+              zoom: _qiblaMapZoom,
+              fullScreen: true,
+            ),
+          ),
+          // Barre flottante supérieure
+          Positioned(
+            left: 12,
+            right: 12,
+            top: 12,
+            child: SafeArea(
+              bottom: false,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                decoration: BoxDecoration(
+                  color: const Color(0xE80C122D),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: kGreen.withOpacity(0.75), width: 1.4),
+                  boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.55), blurRadius: 16)],
+                ),
+                child: Row(
+                  children: [
+                    const Text('🕋', style: TextStyle(fontSize: 19)),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  _tr('Direction Qibla • La Mecque', 'Qibla Direction • Makkah'),
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w900),
+                                ),
+                              ),
+                              if (hasExactGps) ...[
+                                const SizedBox(width: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: kGreen.withOpacity(0.22),
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(color: kGreen),
+                                  ),
+                                  child: Text(
+                                    _tr('GPS précis', 'Exact GPS'),
+                                    style: const TextStyle(color: kGreen, fontSize: 9, fontWeight: FontWeight.w900),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                          Text(
+                            '${_city.flag} ${_city.name}, $_countryLabel',
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: Colors.white70, fontSize: 10.5),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => setState(() => _modal = _PhoneModal.qiblaFinder),
+                      icon: const Icon(Icons.close_rounded, color: Colors.white, size: 22),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          // Contrôles Zoom (+/-) et bouton GPS « Me localiser » sur le côté droit
+          Positioned(
+            right: 12,
+            bottom: 84,
+            child: Column(
+              children: [
+                _mapRoundBtn(
+                  icon: Icons.add_rounded,
+                  enabled: _qiblaMapZoom < 18,
+                  onTap: () => setState(() => _qiblaMapZoom = (_qiblaMapZoom + 1).clamp(15, 18)),
+                ),
+                const SizedBox(height: 8),
+                _mapRoundBtn(
+                  icon: Icons.remove_rounded,
+                  enabled: _qiblaMapZoom > 15,
+                  onTap: () => setState(() => _qiblaMapZoom = (_qiblaMapZoom - 1).clamp(15, 18)),
+                ),
+                const SizedBox(height: 12),
+                InkWell(
+                  borderRadius: BorderRadius.circular(22),
+                  onTap: _locateForQiblaMap,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(colors: [Color(0xFF0E7C52), kGreen]),
+                      borderRadius: BorderRadius.circular(22),
+                      boxShadow: [BoxShadow(color: kGreen.withOpacity(0.45), blurRadius: 12)],
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _qiblaLocating
+                            ? const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(strokeWidth: 2, color: kInk),
+                              )
+                            : const Icon(Icons.my_location_rounded, size: 15, color: kInk),
+                        const SizedBox(width: 5),
+                        Text(
+                          _tr('Me localiser', 'Locate Me'),
+                          style: const TextStyle(color: kInk, fontSize: 11, fontWeight: FontWeight.w900),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          // Bandeau explicatif bas de carte
+          Positioned(
+            left: 12,
+            right: 12,
+            bottom: 14,
+            child: SafeArea(
+              top: false,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                decoration: BoxDecoration(
+                  color: const Color(0xE80C122D),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: kGreen.withOpacity(0.55)),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.navigation_rounded, color: kGreen, size: 18),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _tr(
+                          'Votre rue exacte au centre — suivez le trait vert directement vers la Kaaba (La Mecque).',
+                          'Your exact street at center — follow the green line straight to the Kaaba (Makkah).',
+                        ),
+                        style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w700, height: 1.28),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    const Text('© OSM', style: TextStyle(color: Colors.white38, fontSize: 8.5)),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _mapRoundBtn({required IconData icon, required bool enabled, required VoidCallback onTap}) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(20),
+      onTap: enabled ? onTap : null,
+      child: Container(
+        width: 38,
+        height: 38,
+        decoration: BoxDecoration(
+          color: const Color(0xE60C122D),
+          shape: BoxShape.circle,
+          border: Border.all(color: enabled ? kGold.withOpacity(0.75) : Colors.white12, width: 1.2),
+          boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.45), blurRadius: 8)],
+        ),
+        child: Icon(icon, color: enabled ? Colors.white : Colors.white30, size: 20),
       ),
     );
   }
@@ -4382,8 +4704,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           else
             Text(
               _tr(
-                'Repérez votre rue ou un bâtiment voisin sur la carte : la flèche verte pointe directement vers La Mecque (fonctionne jour et nuit, sans boussole).',
-                'Spot your street or a nearby landmark on the map: the green arrow points straight to Makkah (works day & night, no compass needed).',
+                'Touchez la carte pour l’agrandir en plein écran, vous localiser précisément et voir votre rue avec le trait vert vers La Mecque.',
+                'Tap map for full screen',
               ),
               textAlign: TextAlign.center,
               style: const TextStyle(color: Colors.white70, fontSize: 10.5, height: 1.3),

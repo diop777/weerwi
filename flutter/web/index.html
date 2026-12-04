@@ -172,10 +172,25 @@
           window.removeEventListener('deviceorientation', onOrientation, true);
           try { if (absSensor) absSensor.stop(); } catch (_) {}
           absSensor = null;
+        },
+        locateBrowser: function() {
+          return new Promise(function(resolve) {
+            if (!navigator.geolocation) {
+              resolve('');
+              return;
+            }
+            navigator.geolocation.getCurrentPosition(
+              function(pos) {
+                resolve(pos.coords.latitude.toFixed(6) + ',' + pos.coords.longitude.toFixed(6));
+              },
+              function() { resolve(''); },
+              { enableHighAccuracy: true, timeout: 7000, maximumAge: 15000 }
+            );
+          });
         }
       };
     })();
   </script>
-  <script src="flutter_bootstrap.js?v=6.3" async></script>
+  <script src="flutter_bootstrap.js?v=6.4" async></script>
 </body>
 </html>

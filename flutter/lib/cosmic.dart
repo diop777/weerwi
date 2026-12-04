@@ -1596,10 +1596,12 @@ class QiblaSunMoonPainter extends CustomPainter {
 class QiblaMapOverlayPainter extends CustomPainter {
   final double qiblaDeg;
   final String westLabel;
+  final bool fullScreen;
 
   QiblaMapOverlayPainter({
     required this.qiblaDeg,
     this.westLabel = 'O',
+    this.fullScreen = false,
   });
 
   @override
@@ -1607,7 +1609,18 @@ class QiblaMapOverlayPainter extends CustomPainter {
     final c = size.center(Offset.zero);
     final qRad = (qiblaDeg - 90) * math.pi / 180.0;
     final qDir = Offset(math.cos(qRad), math.sin(qRad));
-    final rayLen = math.min(size.width, size.height) * 0.41;
+
+    double rayLen;
+    if (fullScreen) {
+      // Calcule la distance jusqu'aux marges sûres de l'écran pour que la Kaaba reste toujours visible en plein écran
+      final maxX = math.max(40.0, size.width / 2 - 44.0);
+      final maxY = math.max(40.0, size.height / 2 - 118.0);
+      final tx = qDir.dx.abs() > 1e-4 ? maxX / qDir.dx.abs() : 1e9;
+      final ty = qDir.dy.abs() > 1e-4 ? maxY / qDir.dy.abs() : 1e9;
+      rayLen = math.min(tx, ty).clamp(80.0, 420.0);
+    } else {
+      rayLen = math.min(size.width, size.height) * 0.41;
+    }
     final kaabaPos = c + qDir * rayLen;
 
     // Halo vert émeraude de la ligne géodésique vers La Mecque
@@ -1615,60 +1628,77 @@ class QiblaMapOverlayPainter extends CustomPainter {
       c,
       kaabaPos,
       Paint()
-        ..color = kGreen.withOpacity(0.45)
-        ..strokeWidth = 10.0
+        ..color = kGreen.withOpacity(fullScreen ? 0.52 : 0.45)
+        ..strokeWidth = fullScreen ? 13.0 : 10.0
         ..strokeCap = StrokeCap.round
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5),
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6),
     );
     canvas.drawLine(
       c,
       kaabaPos,
       Paint()
         ..color = kGreen
-        ..strokeWidth = 3.6
+        ..strokeWidth = fullScreen ? 4.8 : 3.6
+        ..strokeCap = StrokeCap.round,
+    );
+    // Ligne blanche centrale très fine pour une lisibilité maximale sur les rues claires
+    canvas.drawLine(
+      c,
+      kaabaPos,
+      Paint()
+        ..color = Colors.white.withOpacity(0.75)
+        ..strokeWidth = fullScreen ? 1.4 : 1.0
         ..strokeCap = StrokeCap.round,
     );
 
-    // Flèche directionnelle à mi-chemin
-    final mid = c + qDir * (rayLen * 0.56);
+    // Flèches directionnelles le long du trait vert
     final perp = Offset(-qDir.dy, qDir.dx);
-    final chev = Path()
-      ..moveTo(mid.dx + qDir.dx * 7, mid.dy + qDir.dy * 7)
-      ..lineTo(mid.dx - qDir.dx * 4 + perp.dx * 6, mid.dy - qDir.dy * 4 + perp.dy * 6)
-      ..lineTo(mid.dx - qDir.dx * 4 - perp.dx * 6, mid.dy - qDir.dy * 4 - perp.dy * 6)
-      ..close();
-    canvas.drawPath(chev, Paint()..color = Colors.white);
+    final chevronFracs = fullScreen ? [0.35, 0.68] : [0.56];
+    for (final f in chevronFracs) {
+      final mid = c + qDir * (rayLen * f);
+      final sz = fullScreen ? 8.0 : 6.5;
+      final chev = Path()
+        ..moveTo(mid.dx + qDir.dx * sz, mid.dy + qDir.dy * sz)
+        ..lineTo(mid.dx - qDir.dx * (sz * 0.55) + perp.dx * (sz * 0.85),
+            mid.dy - qDir.dy * (sz * 0.55) + perp.dy * (sz * 0.85))
+        ..lineTo(mid.dx - qDir.dx * (sz * 0.55) - perp.dx * (sz * 0.85),
+            mid.dy - qDir.dy * (sz * 0.55) - perp.dy * (sz * 0.85))
+        ..close();
+      canvas.drawPath(chev, Paint()..color = Colors.white);
+    }
 
     // Point utilisateur (votre maison / position au centre de la carte)
-    canvas.drawCircle(c, 15, Paint()..color = kCyan.withOpacity(0.28));
-    canvas.drawCircle(c, 8.5, Paint()..color = Colors.white);
-    canvas.drawCircle(c, 5.5, Paint()..color = const Color(0xFF157EFB));
+    canvas.drawCircle(c, fullScreen ? 20 : 15, Paint()..color = const Color(0xFF157EFB).withOpacity(0.24));
+    canvas.drawCircle(c, fullScreen ? 11 : 8.5, Paint()..color = Colors.white);
+    canvas.drawCircle(c, fullScreen ? 7.2 : 5.5, Paint()..color = const Color(0xFF157EFB));
 
-    // Kaaba dessinée au bout de la flèche verte
-    drawKaabaIcon(canvas, kaabaPos, 13.5, true);
+    // Kaaba dessinée au bout du trait vert
+    drawKaabaIcon(canvas, kaabaPos, fullScreen ? 17.0 : 13.5, true);
 
-    // Petit repère Nord en haut à gauche (carte orientée Nord en haut)
-    const badgeCenter = Offset(22, 22);
-    canvas.drawCircle(badgeCenter, 13, Paint()..color = const Color(0xCC0A0E26));
-    canvas.drawCircle(
-      badgeCenter,
-      13,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.2
-        ..color = kGold.withOpacity(0.75),
-    );
-    final tp = TextPainter(
-      text: const TextSpan(
-        text: 'N',
-        style: TextStyle(color: kCyan, fontSize: 10, fontWeight: FontWeight.w900),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout();
-    tp.paint(canvas, badgeCenter - Offset(tp.width / 2, tp.height / 2));
+    // Petit repère Nord (en mode miniature ; en plein écran le header est en haut)
+    if (!fullScreen) {
+      const badgeCenter = Offset(22, 22);
+      canvas.drawCircle(badgeCenter, 13, Paint()..color = const Color(0xCC0A0E26));
+      canvas.drawCircle(
+        badgeCenter,
+        13,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.2
+          ..color = kGold.withOpacity(0.75),
+      );
+      final tp = TextPainter(
+        text: const TextSpan(
+          text: 'N',
+          style: TextStyle(color: kCyan, fontSize: 10, fontWeight: FontWeight.w900),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(canvas, badgeCenter - Offset(tp.width / 2, tp.height / 2));
+    }
   }
 
   @override
   bool shouldRepaint(covariant QiblaMapOverlayPainter old) =>
-      old.qiblaDeg != qiblaDeg || old.westLabel != westLabel;
+      old.qiblaDeg != qiblaDeg || old.westLabel != westLabel || old.fullScreen != fullScreen;
 }
