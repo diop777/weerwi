@@ -56,7 +56,123 @@
         }
       });
     }
+
+    // Pont matériel boussole Web (deviceorientationabsolute / deviceorientation / AbsoluteOrientationSensor)
+    window.weerwiCompass = (function() {
+      let cb = null;
+      let active = false;
+      let smoothed = null;
+      let absSensor = null;
+      let receivedAbsolute = false;
+
+      function getScreenAngle() {
+        if (window.screen && window.screen.orientation && typeof window.screen.orientation.angle === 'number') {
+          return window.screen.orientation.angle;
+        }
+        return typeof window.orientation === 'number' ? window.orientation : 0;
+      }
+
+      function emitHeading(rawDeg) {
+        if (typeof rawDeg !== 'number' || !isFinite(rawDeg)) return;
+        let deg = ((rawDeg % 360) + 360) % 360;
+        if (smoothed === null) {
+          smoothed = deg;
+        } else {
+          let diff = ((deg - smoothed + 540) % 360) - 180;
+          // Lissage doux sauf si saut important (réactivité immédiate)
+          smoothed = ((smoothed + diff * (Math.abs(diff) > 25 ? 0.55 : 0.28)) % 360 + 360) % 360;
+        }
+        if (cb) cb(smoothed);
+      }
+
+      function onOrientationAbsolute(e) {
+        if (typeof e.webkitCompassHeading === 'number' && isFinite(e.webkitCompassHeading)) {
+          receivedAbsolute = true;
+          emitHeading(e.webkitCompassHeading);
+          return;
+        }
+        if (typeof e.alpha === 'number' && isFinite(e.alpha)) {
+          receivedAbsolute = true;
+          emitHeading((360 - e.alpha + getScreenAngle()) % 360);
+        }
+      }
+
+      function onOrientation(e) {
+        if (typeof e.webkitCompassHeading === 'number' && isFinite(e.webkitCompassHeading)) {
+          emitHeading(e.webkitCompassHeading);
+          return;
+        }
+        if (receivedAbsolute) return;
+        if (typeof e.alpha === 'number' && isFinite(e.alpha)) {
+          emitHeading((360 - e.alpha + getScreenAngle()) % 360);
+        }
+      }
+
+      function startGenericSensor() {
+        try {
+          if (typeof window.AbsoluteOrientationSensor === 'function') {
+            absSensor = new window.AbsoluteOrientationSensor({ frequency: 20, referenceFrame: 'screen' });
+            absSensor.addEventListener('reading', function() {
+              const q = absSensor.quaternion;
+              if (!q || q.length < 4) return;
+              // Azimut (yaw) à partir du quaternion (x, y, z, w)
+              const x = q[0], y = q[1], z = q[2], w = q[3];
+              const siny = 2.0 * (w * z + x * y);
+              const cosy = 1.0 - 2.0 * (y * y + z * z);
+              const yawDeg = Math.atan2(siny, cosy) * (180 / Math.PI);
+              receivedAbsolute = true;
+              emitHeading((360 - yawDeg) % 360);
+            });
+            absSensor.addEventListener('error', function() {});
+            absSensor.start();
+          }
+        } catch (_) {}
+      }
+
+      return {
+        needsPermission: function() {
+          return typeof DeviceOrientationEvent !== 'undefined' &&
+                 typeof DeviceOrientationEvent.requestPermission === 'function';
+        },
+        start: function(callback) {
+          cb = callback;
+          if (!active) {
+            active = true;
+            window.addEventListener('deviceorientationabsolute', onOrientationAbsolute, true);
+            window.addEventListener('deviceorientation', onOrientation, true);
+            startGenericSensor();
+          }
+        },
+        requestPermission: function() {
+          if (typeof DeviceOrientationEvent !== 'undefined' &&
+              typeof DeviceOrientationEvent.requestPermission === 'function') {
+            return DeviceOrientationEvent.requestPermission().then(function(res) {
+              if (res === 'granted') {
+                // Ré-enregistre proprement les écouteurs après l'accord utilisateur iOS
+                window.removeEventListener('deviceorientationabsolute', onOrientationAbsolute, true);
+                window.removeEventListener('deviceorientation', onOrientation, true);
+                active = false;
+                if (cb) window.weerwiCompass.start(cb);
+                return true;
+              }
+              return false;
+            }).catch(function() { return false; });
+          }
+          return Promise.resolve(true);
+        },
+        stop: function() {
+          active = false;
+          cb = null;
+          smoothed = null;
+          receivedAbsolute = false;
+          window.removeEventListener('deviceorientationabsolute', onOrientationAbsolute, true);
+          window.removeEventListener('deviceorientation', onOrientation, true);
+          try { if (absSensor) absSensor.stop(); } catch (_) {}
+          absSensor = null;
+        }
+      };
+    })();
   </script>
-  <script src="flutter_bootstrap.js?v=6.1" async></script>
+  <script src="flutter_bootstrap.js?v=6.2" async></script>
 </body>
 </html>

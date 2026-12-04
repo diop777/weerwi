@@ -1153,10 +1153,10 @@ class WorldVisibilityMapPainter extends CustomPainter {
       old.mapPoints != mapPoints || old.top5 != top5 || old.userLat != userLat || old.userLon != userLon;
 }
 
-// ═══════════════════════════ BOUSSOLE-MONTRE QIBLA AVEC LA KAABA DESSINÉE ═══════════════════════════
+// ═══════════════════════════ BOUSSOLE-MONTRE QIBLA (AIGUILLE LIBRE + KAABA FIXE) ═══════════════════════════
 class QiblaWatchPainter extends CustomPainter {
-  final double qiblaDeg; // Direction exacte de La Mecque (0..360°)
-  final double headingDeg; // Orientation actuelle du téléphone (0..360°)
+  final double qiblaDeg; // Direction géographique exacte de La Mecque (0..360°)
+  final double? headingDeg; // Orientation réelle de l'appareil (null si aucun capteur détecté)
   final String westLabel;
 
   QiblaWatchPainter({
@@ -1170,14 +1170,14 @@ class QiblaWatchPainter extends CustomPainter {
     // Halo lumineux derrière la Kaaba
     canvas.drawCircle(
       pos,
-      s * 1.35,
+      s * 1.55,
       Paint()
         ..shader = RadialGradient(
-          colors: [(aligned ? kGreen : kGold).withOpacity(aligned ? 0.65 : 0.45), Colors.transparent],
-        ).createShader(Rect.fromCircle(center: pos, radius: s * 1.35)),
+          colors: [(aligned ? kGreen : kGold).withOpacity(aligned ? 0.85 : 0.45), Colors.transparent],
+        ).createShader(Rect.fromCircle(center: pos, radius: s * 1.55)),
     );
 
-    final rect = Rect.fromCenter(center: pos, width: s * 1.35, height: s * 1.35);
+    final rect = Rect.fromCenter(center: pos, width: s * 1.38, height: s * 1.38);
     final rrect = RRect.fromRectAndRadius(rect, Radius.circular(s * 0.18));
 
     // Corps noir profond de la Kaaba
@@ -1190,19 +1190,18 @@ class QiblaWatchPainter extends CustomPainter {
           colors: [Color(0xFF282834), Color(0xFF0A0A10)],
         ).createShader(rect),
     );
-    // Contour doré ou vert émeraude
+    // Contour doré ou vert émeraude vif
     canvas.drawRRect(
       rrect,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.6
+        ..strokeWidth = aligned ? 2.2 : 1.6
         ..color = aligned ? kGreen : kGold,
     );
     // Bande calligraphique dorée (Kiswah / Hizam) dans le tiers supérieur
     final bandTop = rect.top + rect.height * 0.24;
     final bandRect = Rect.fromLTWH(rect.left + 1.5, bandTop, rect.width - 3.0, rect.height * 0.16);
     canvas.drawRect(bandRect, Paint()..color = kGold);
-    // Détails géométriques discrets sur le bandeau
     canvas.drawLine(
       Offset(bandRect.left + 2, bandRect.center.dy),
       Offset(bandRect.right - 2, bandRect.center.dy),
@@ -1217,7 +1216,7 @@ class QiblaWatchPainter extends CustomPainter {
     );
     canvas.drawRRect(
       RRect.fromRectAndRadius(doorRect, const Radius.circular(1.5)),
-      Paint()..color = kGold.withOpacity(0.92),
+      Paint()..color = kGold.withOpacity(0.95),
     );
   }
 
@@ -1225,25 +1224,29 @@ class QiblaWatchPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final c = size.center(Offset.zero);
     final r = size.shortestSide / 2 - 18;
-    final delta = ((qiblaDeg - headingDeg + 540) % 360) - 180;
-    final aligned = delta.abs() <= 6.0;
+    final hasSensor = headingDeg != null;
+    final currentHeading = headingDeg ?? 0.0;
+    final delta = ((qiblaDeg - currentHeading + 540) % 360) - 180;
+    final aligned = hasSensor && delta.abs() <= 6.0;
     final accent = aligned ? kGreen : kGold;
 
-    // 1. Lunette extérieure façon montre astronomique
+    // 1. Fond du cadran-montre (s'illumine intégralement en vert émeraude quand l'aiguille atteint la Kaaba !)
     canvas.drawCircle(
       c,
-      r + 8,
+      r + 10,
       Paint()
         ..shader = RadialGradient(
-          colors: [accent.withOpacity(aligned ? 0.30 : 0.14), Colors.transparent],
+          colors: [accent.withOpacity(aligned ? 0.42 : 0.14), Colors.transparent],
         ).createShader(Rect.fromCircle(center: c, radius: r + 14)),
     );
     canvas.drawCircle(
       c,
       r,
       Paint()
-        ..shader = const RadialGradient(
-          colors: [Color(0xFF192252), Color(0xFF0A0E26)],
+        ..shader = RadialGradient(
+          colors: aligned
+              ? const [Color(0xFF135C3E), Color(0xFF093322)]
+              : const [Color(0xFF192252), Color(0xFF0A0E26)],
         ).createShader(Rect.fromCircle(center: c, radius: r)),
     );
     canvas.drawCircle(
@@ -1251,8 +1254,8 @@ class QiblaWatchPainter extends CustomPainter {
       r,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = aligned ? 3.2 : 2.2
-        ..color = accent.withOpacity(aligned ? 0.95 : 0.6),
+        ..strokeWidth = aligned ? 3.5 : 2.2
+        ..color = accent.withOpacity(aligned ? 1.0 : 0.65),
     );
     canvas.drawCircle(
       c,
@@ -1260,25 +1263,10 @@ class QiblaWatchPainter extends CustomPainter {
       Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = 0.9
-        ..color = Colors.white.withOpacity(0.12),
+        ..color = (aligned ? kGreen : Colors.white).withOpacity(aligned ? 0.35 : 0.12),
     );
 
-    // 2. Repère fixe en haut (12h = direction vers laquelle l'utilisateur fait face)
-    final topY = c.dy - r - 3;
-    final pointer = Path()
-      ..moveTo(c.dx, topY + 11)
-      ..lineTo(c.dx - 7, topY - 3)
-      ..lineTo(c.dx + 7, topY - 3)
-      ..close();
-    canvas.drawPath(pointer, Paint()..color = aligned ? kGreen : kCyan);
-
-    // 3. Cadran rotatif selon l'orientation du téléphone (-headingDeg)
-    canvas.save();
-    canvas.translate(c.dx, c.dy);
-    canvas.rotate(-headingDeg * math.pi / 180.0);
-    canvas.translate(-c.dx, -c.dy);
-
-    // 60 graduations de montre (tous les 6°)
+    // 2. 60 graduations de montre FIXES (N en haut, E à droite, S en bas, O/W à gauche)
     for (int i = 0; i < 60; i++) {
       final deg = i * 6.0;
       final a = (deg - 90) * math.pi / 180.0;
@@ -1290,45 +1278,92 @@ class QiblaWatchPainter extends CustomPainter {
         c + dir * (r - len),
         c + dir * (r - 1.5),
         Paint()
-          ..color = isMajor ? kGold : (isHour ? Colors.white54 : Colors.white24)
+          ..color = aligned
+              ? (isMajor ? kGreen : Colors.white54)
+              : (isMajor ? kGold : (isHour ? Colors.white54 : Colors.white24))
           ..strokeWidth = isMajor ? 2.0 : (isHour ? 1.2 : 0.8),
       );
     }
 
-    // Points cardinaux N, E, S, O/W
+    // 3. Points cardinaux FIXES : N (haut), E (droite), S (bas), O/W (gauche)
     final cardinals = [
-      ('N', -math.pi / 2, kCyan),
-      ('E', 0.0, Colors.white60),
-      ('S', math.pi / 2, Colors.white60),
-      (westLabel, math.pi, Colors.white60),
+      ('N', -math.pi / 2, aligned ? Colors.white : kCyan),
+      ('E', 0.0, Colors.white70),
+      ('S', math.pi / 2, Colors.white70),
+      (westLabel, math.pi, Colors.white70),
     ];
     for (final item in cardinals) {
       final pos = c + Offset(math.cos(item.$2), math.sin(item.$2)) * (r - 24);
       final tp = TextPainter(
         text: TextSpan(
           text: item.$1,
-          style: TextStyle(color: item.$3, fontSize: 11.5, fontWeight: FontWeight.w900),
+          style: TextStyle(color: item.$3, fontSize: 12, fontWeight: FontWeight.w900),
         ),
         textDirection: TextDirection.ltr,
       )..layout();
       tp.paint(canvas, pos - Offset(tp.width / 2, tp.height / 2));
     }
 
-    // 4. Aiguille de montre élégante pointant directement vers la Kaaba (qiblaDeg)
+    // 4. Emplacement FIXE de la Kaaba (La Mecque) à sa vraie direction géographique (qiblaDeg)
     final qRad = (qiblaDeg - 90) * math.pi / 180.0;
     final qDir = Offset(math.cos(qRad), math.sin(qRad));
-    final perp = Offset(-qDir.dy, qDir.dx);
-    final kaabaCenter = c + qDir * (r * 0.78);
-    final needleTip = c + qDir * (r * 0.62);
-    final needleTail = c - qDir * (r * 0.22);
+    final kaabaCenter = c + qDir * (r * 0.80);
 
-    // Corps effilé de l'aiguille
+    // Repère radial subtil reliant le centre à la Kaaba (cible fixe)
+    canvas.drawLine(
+      c,
+      c + qDir * (r * 0.64),
+      Paint()
+        ..color = (aligned ? kGreen : kGold).withOpacity(aligned ? 0.55 : 0.22)
+        ..strokeWidth = aligned ? 2.2 : 1.2,
+    );
+
+    // Petit anneau cible autour de la Kaaba
+    canvas.drawCircle(
+      kaabaCenter,
+      17.0,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = aligned ? 2.2 : 1.2
+        ..color = (aligned ? kGreen : kGold).withOpacity(aligned ? 0.95 : 0.45),
+    );
+
+    // 5. Arc de guidage dynamique entre l'orientation actuelle de l'utilisateur et la Kaaba
+    if (hasSensor && !aligned) {
+      final startRad = (currentHeading - 90) * math.pi / 180.0;
+      final sweepRad = delta * math.pi / 180.0;
+      canvas.drawArc(
+        Rect.fromCircle(center: c, radius: r * 0.72),
+        startRad,
+        sweepRad,
+        false,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 3.2
+          ..strokeCap = StrokeCap.round
+          ..color = kGold.withOpacity(0.75),
+      );
+    }
+
+    // 6. La Kaaba dessinée à son emplacement géographique fixe
+    _drawKaaba(canvas, kaabaCenter, 15.0, aligned);
+
+    // 7. AIGUILLE DE MONTRE LIBRE : pointe EXACTEMENT là où l'utilisateur dirige son appareil (headingDeg) !
+    // (Si dirigé vers l'Ouest -> aiguille à l'Ouest ; en tournant l'appareil, l'aiguille rejoint la Kaaba)
+    final hRad = (currentHeading - 90) * math.pi / 180.0;
+    final hDir = Offset(math.cos(hRad), math.sin(hRad));
+    final hPerp = Offset(-hDir.dy, hDir.dx);
+    final needleTip = c + hDir * (r * 0.64);
+    final needleTail = c - hDir * (r * 0.24);
+
     final needlePath = Path()
       ..moveTo(needleTip.dx, needleTip.dy)
-      ..lineTo(c.dx + perp.dx * 5.5, c.dy + perp.dy * 5.5)
+      ..lineTo(c.dx + hPerp.dx * 6.0, c.dy + hPerp.dy * 6.0)
       ..lineTo(needleTail.dx, needleTail.dy)
-      ..lineTo(c.dx - perp.dx * 5.5, c.dy - perp.dy * 5.5)
+      ..lineTo(c.dx - hPerp.dx * 6.0, c.dy - hPerp.dy * 6.0)
       ..close();
+
+    final needleOpacity = hasSensor ? 1.0 : 0.42;
     canvas.drawPath(
       needlePath,
       Paint()
@@ -1336,30 +1371,36 @@ class QiblaWatchPainter extends CustomPainter {
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
           colors: aligned
-              ? [const Color(0xFF9BFFCE), kGreen]
-              : [const Color(0xFFFFF4C2), kGoldDeep],
+              ? [const Color(0xFFB5FFE0), kGreen]
+              : [const Color(0xFF8BE9FF).withOpacity(needleOpacity), kCyan.withOpacity(needleOpacity)],
         ).createShader(Rect.fromCircle(center: c, radius: r)),
     );
     canvas.drawPath(
       needlePath,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 0.9
-        ..color = Colors.white.withOpacity(0.5),
+        ..strokeWidth = 1.0
+        ..color = Colors.white.withOpacity(hasSensor ? 0.75 : 0.30),
     );
 
-    // 5. La Kaaba dessinée (droite et lisible, contre-rotatée pour rester toujours verticale !)
-    canvas.save();
-    canvas.translate(kaabaCenter.dx, kaabaCenter.dy);
-    canvas.rotate(headingDeg * math.pi / 180.0);
-    _drawKaaba(canvas, Offset.zero, 15.0, aligned);
-    canvas.restore();
+    // Marqueur lumineux au bout du cadran indiquant où l'appareil vise en ce moment
+    if (hasSensor) {
+      final rimMarker = c + hDir * (r + 1.0);
+      canvas.drawCircle(
+        rimMarker,
+        5.0,
+        Paint()..color = aligned ? kGreen : kCyan,
+      );
+      canvas.drawCircle(
+        rimMarker,
+        2.2,
+        Paint()..color = Colors.white,
+      );
+    }
 
     // Pivot central de montre
-    canvas.drawCircle(c, 7.5, Paint()..color = accent);
-    canvas.drawCircle(c, 3.2, Paint()..color = const Color(0xFF07091C));
-
-    canvas.restore();
+    canvas.drawCircle(c, 8.0, Paint()..color = aligned ? kGreen : (hasSensor ? kCyan : Colors.white54));
+    canvas.drawCircle(c, 3.4, Paint()..color = const Color(0xFF07091C));
   }
 
   @override

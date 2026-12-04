@@ -16,6 +16,7 @@ import 'package:share_plus/share_plus.dart';
 import 'cosmic.dart';
 import 'data.dart';
 import 'i18n.dart';
+import 'qibla_sensor.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -229,8 +230,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   String _legalMode = 'privacy';
   bool _nightVisionMode = false;
   bool _switchingCountryFromProfile = false;
-  double? _simulatedQiblaHeading;
   bool _wasQiblaAligned = false;
+  bool _compassPermissionRequested = false;
   DateTime _nowUtc = DateTime.now().toUtc();
   Timer? _clockTimer;
 
@@ -252,22 +253,31 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     _restoreSavedSession();
   }
 
+  void _onCompassHeading(double h) {
+    if (!mounted || h.isNaN || h.isInfinite) return;
+    final norm = ((h % 360) + 360) % 360;
+    final qDeg = toD((_eveningData?['qibla'] as Map<String, dynamic>?)?['bearing_deg']);
+    if (_modal == _PhoneModal.qiblaFinder && qDeg != null) {
+      final delta = ((qDeg - norm + 540) % 360) - 180;
+      final nowAligned = delta.abs() <= 6.0;
+      if (nowAligned && !_wasQiblaAligned && !kIsWeb) {
+        HapticFeedback.mediumImpact();
+      }
+      _wasQiblaAligned = nowAligned;
+    }
+    setState(() => _compassHeading = norm);
+  }
+
   Future<void> _initNativeSensorsAndPush() async {
-    if (kIsWeb) return;
+    if (kIsWeb) {
+      // Capteur matériel Web (deviceorientationabsolute / deviceorientation / AbsoluteOrientationSensor)
+      QiblaWebSensor.start(_onCompassHeading);
+      return;
+    }
     try {
       _compassSub = FlutterCompass.events?.listen((ev) {
-        if (mounted && ev.heading != null) {
-          final h = ev.heading!;
-          final qDeg = toD((_eveningData?['qibla'] as Map<String, dynamic>?)?['bearing_deg']);
-          if (_modal == _PhoneModal.qiblaFinder && qDeg != null) {
-            final delta = ((qDeg - h + 540) % 360) - 180;
-            final nowAligned = delta.abs() <= 6.0;
-            if (nowAligned && !_wasQiblaAligned) {
-              HapticFeedback.mediumImpact();
-            }
-            _wasQiblaAligned = nowAligned;
-          }
-          setState(() => _compassHeading = h);
+        if (ev.heading != null) {
+          _onCompassHeading(ev.heading!);
         }
       });
     } catch (_) {}
@@ -339,6 +349,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     _regionFilterCtrl.dispose();
     _sightingNoteCtrl.dispose();
     _compassSub?.cancel();
+    if (kIsWeb) QiblaWebSensor.stop();
     _clockTimer?.cancel();
     _searchDebounce?.cancel();
     _mainScrollCtrl.dispose();
@@ -3934,10 +3945,11 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   Widget _buildQiblaFinderModalCard() {
     final q = (_eveningData?['qibla'] as Map<String, dynamic>?) ?? {};
     final qDeg = toD(q['bearing_deg']) ?? 74.0;
-    final hasRealCompass = _compassHeading != null;
-    final heading = _compassHeading ?? _simulatedQiblaHeading ?? 0.0;
-    final delta = ((qDeg - heading + 540) % 360) - 180;
-    final aligned = delta.abs() <= 6.0;
+    final hasLiveSensor = _compassHeading != null;
+    final heading = _compassHeading;
+    final delta = heading != null ? (((qDeg - heading + 540) % 360) - 180) : 0.0;
+    final aligned = hasLiveSensor && delta.abs() <= 6.0;
+    final needsIosPerm = kIsWeb && !hasLiveSensor && !_compassPermissionRequested && QiblaWebSensor.needsPermission();
 
     final String statusText;
     final Color statusCol;
@@ -3946,6 +3958,10 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       statusText = _tr('Vous êtes face à la Qibla (La Mecque) !', 'You are facing the Qibla (Makkah)!');
       statusCol = kGreen;
       statusIcon = Icons.check_circle_rounded;
+    } else if (!hasLiveSensor) {
+      statusText = _tr('Tournez votre appareil vers la Kaaba', 'Turn your device toward the Kaaba');
+      statusCol = kGold;
+      statusIcon = Icons.explore_rounded;
     } else if (delta > 0) {
       statusText = _tr('Tournez à droite vers la Kaaba', 'Turn right toward the Kaaba');
       statusCol = kGold;
@@ -3956,15 +3972,29 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       statusIcon = Icons.rotate_left_rounded;
     }
 
-    return Container(
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 280),
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: const Color(0xFF0E1330),
+        gradient: aligned
+            ? const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0xFF0E5A3B), Color(0xFF083523)],
+              )
+            : const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0xFF12183C), Color(0xFF0B1028)],
+              ),
         borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: (aligned ? kGreen : kGold).withOpacity(0.65), width: 1.5),
+        border: Border.all(
+          color: aligned ? kGreen : kGold.withOpacity(0.55),
+          width: aligned ? 2.4 : 1.4,
+        ),
         boxShadow: [
-          BoxShadow(color: Colors.black.withOpacity(0.7), blurRadius: 28),
-          if (aligned) BoxShadow(color: kGreen.withOpacity(0.28), blurRadius: 24),
+          BoxShadow(color: Colors.black.withOpacity(0.72), blurRadius: 28),
+          if (aligned) BoxShadow(color: kGreen.withOpacity(0.55), blurRadius: 34, spreadRadius: 2),
         ],
       ),
       child: Column(
@@ -3984,7 +4014,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                     ),
                     Text(
                       '${_city.flag} ${_city.name}, $_countryLabel',
-                      style: const TextStyle(color: Colors.white60, fontSize: 11),
+                      style: TextStyle(color: aligned ? Colors.white70 : Colors.white60, fontSize: 11),
                     ),
                   ],
                 ),
@@ -3997,36 +4027,40 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             ],
           ),
           const SizedBox(height: 10),
-          // Bandeau de posture clair (aucun chiffre technique à décoder !)
+          // Bandeau de posture (vert vif dès que l'aiguille atteint la Kaaba)
           AnimatedContainer(
-            duration: const Duration(milliseconds: 220),
+            duration: const Duration(milliseconds: 240),
             width: double.infinity,
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
             decoration: BoxDecoration(
-              color: statusCol.withOpacity(0.16),
+              color: aligned ? kGreen.withOpacity(0.28) : statusCol.withOpacity(0.15),
               borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: statusCol.withOpacity(0.75), width: 1.3),
+              border: Border.all(color: aligned ? kGreen : statusCol.withOpacity(0.75), width: aligned ? 1.8 : 1.3),
             ),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(statusIcon, color: statusCol, size: 18),
+                Icon(statusIcon, color: aligned ? Colors.white : statusCol, size: 18),
                 const SizedBox(width: 8),
                 Flexible(
                   child: Text(
                     statusText,
                     textAlign: TextAlign.center,
-                    style: TextStyle(color: statusCol, fontSize: 12.5, fontWeight: FontWeight.w900),
+                    style: TextStyle(
+                      color: aligned ? Colors.white : statusCol,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w900,
+                    ),
                   ),
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 12),
-          // Cadran-montre avec aiguille & Kaaba dessinée
+          const SizedBox(height: 14),
+          // Cadran-montre fixe (N/E/S/O) + Kaaba à sa vraie direction + Aiguille libre suivant l'appareil
           SizedBox(
-            width: 236,
-            height: 236,
+            width: 240,
+            height: 240,
             child: CustomPaint(
               painter: QiblaWatchPainter(
                 qiblaDeg: qDeg,
@@ -4035,60 +4069,85 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               ),
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
           Text(
             _tr(
-              'Tenez votre téléphone à plat et tournez doucement jusqu’à aligner la Kaaba et l’aiguille tout en haut.',
-              'Hold your phone flat and turn slowly until the Kaaba aligns at the top.',
+              'Tenez votre appareil à plat et tournez jusqu’à ce que l’aiguille rejoigne la Kaaba. Tout le bloc passe en vert une fois aligné.',
+              'Hold your device flat and rotate until the needle reaches the Kaaba. The entire card turns green when aligned.',
             ),
             textAlign: TextAlign.center,
-            style: const TextStyle(color: Colors.white60, fontSize: 11, height: 1.35),
+            style: TextStyle(color: aligned ? Colors.white : Colors.white70, fontSize: 11, height: 1.35),
           ),
-          if (!hasRealCompass) ...[
-            const SizedBox(height: 10),
+          const SizedBox(height: 10),
+          if (hasLiveSensor)
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
               decoration: BoxDecoration(
-                color: Colors.white.withOpacity(0.04),
+                color: (aligned ? Colors.white : kCyan).withOpacity(0.14),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: (aligned ? kGreen : kCyan).withOpacity(0.55)),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.sensors_rounded, size: 14, color: aligned ? Colors.white : kCyan),
+                  const SizedBox(width: 6),
+                  Text(
+                    _tr('Capteur boussole actif en direct', 'Live compass sensor active'),
+                    style: TextStyle(
+                      color: aligned ? Colors.white : kCyan,
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else if (needsIosPerm)
+            SizedBox(
+              height: 36,
+              child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: kGold,
+                  foregroundColor: kInk,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+                ),
+                onPressed: () async {
+                  await QiblaWebSensor.requestPermission();
+                  QiblaWebSensor.start(_onCompassHeading);
+                  if (mounted) setState(() => _compassPermissionRequested = true);
+                },
+                icon: const Icon(Icons.explore_rounded, size: 16),
+                label: Text(
+                  _tr('Activer le capteur boussole', 'Enable Compass Sensor'),
+                  style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900),
+                ),
+              ),
+            )
+          else
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              decoration: BoxDecoration(
+                color: Colors.white.withOpacity(0.05),
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: Colors.white12),
               ),
-              child: Column(
+              child: Row(
                 children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        _tr('Tester la rotation du téléphone', 'Test phone rotation'),
-                        style: const TextStyle(color: Colors.white60, fontSize: 10.5, fontWeight: FontWeight.w700),
+                  const Icon(Icons.info_outline_rounded, size: 14, color: Colors.white54),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      _tr(
+                        'Aucun capteur boussole magnétique détecté sur cet appareil. Ouvrez WeerWi sur votre téléphone ou un appareil muni d’une boussole pour la rotation en direct.',
+                        'No magnetic compass sensor detected on this device. Open WeerWi on a smartphone or sensor-equipped device for live rotation.',
                       ),
-                      InkWell(
-                        onTap: () => setState(() => _simulatedQiblaHeading = qDeg),
-                        child: Text(
-                          _tr('Aligner sur La Mecque', 'Align to Makkah'),
-                          style: const TextStyle(color: kGreen, fontSize: 10.5, fontWeight: FontWeight.w900),
-                        ),
-                      ),
-                    ],
-                  ),
-                  SliderTheme(
-                    data: SliderTheme.of(context).copyWith(
-                      trackHeight: 3,
-                      thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
-                    ),
-                    child: Slider(
-                      value: heading.clamp(0.0, 360.0),
-                      min: 0,
-                      max: 360,
-                      activeColor: aligned ? kGreen : kGold,
-                      inactiveColor: Colors.white12,
-                      onChanged: (v) => setState(() => _simulatedQiblaHeading = v),
+                      style: const TextStyle(color: Colors.white54, fontSize: 10, height: 1.3),
                     ),
                   ),
                 ],
               ),
             ),
-          ],
         ],
       ),
     );
@@ -5063,10 +5122,12 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               if (qDeg != null)
                 InkWell(
                   borderRadius: BorderRadius.circular(20),
-                  onTap: () => setState(() {
-                    _simulatedQiblaHeading = (qDeg + 35) % 360;
-                    _modal = _PhoneModal.qiblaFinder;
-                  }),
+                  onTap: () {
+                    if (kIsWeb) {
+                      QiblaWebSensor.start(_onCompassHeading);
+                    }
+                    setState(() => _modal = _PhoneModal.qiblaFinder);
+                  },
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
                     decoration: BoxDecoration(

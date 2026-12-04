@@ -1,0 +1,53 @@
+import 'dart:js_interop';
+
+@JS('weerwiCompass.needsPermission')
+external bool _jsNeedsPermission();
+
+@JS('weerwiCompass.start')
+external void _jsStart(JSFunction callback);
+
+@JS('weerwiCompass.requestPermission')
+external JSPromise<JSBoolean>? _jsRequestPermission();
+
+@JS('weerwiCompass.stop')
+external void _jsStop();
+
+/// Pont matériel Web vers deviceorientationabsolute / deviceorientation / AbsoluteOrientationSensor.
+class QiblaWebSensor {
+  static bool needsPermission() {
+    try {
+      return _jsNeedsPermission();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static void start(void Function(double headingDeg) onHeading) {
+    try {
+      final JSFunction jsCb = ((JSNumber deg) {
+        final v = deg.toDartDouble;
+        if (!v.isNaN && !v.isInfinite) {
+          onHeading(v);
+        }
+      }).toJS;
+      _jsStart(jsCb);
+    } catch (_) {}
+  }
+
+  static Future<bool> requestPermission() async {
+    try {
+      final p = _jsRequestPermission();
+      if (p == null) return true;
+      final res = await p.toDart;
+      return res.toDart;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static void stop() {
+    try {
+      _jsStop();
+    } catch (_) {}
+  }
+}
