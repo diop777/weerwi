@@ -251,6 +251,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   String _prayerMethod = 'auto';
   int _prayerLeadMin = 0;
   bool _downloadingPrayerPdf = false;
+  int _tabSwitchCount = 0;
   Map<String, bool> _prayerAlarms = {
     'fajr': true,
     'dhuhr': false,
@@ -419,6 +420,12 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   }
 
   void _switchTab(int newTab) {
+    if (newTab != _tab) {
+      _tabSwitchCount++;
+      if (_tabSwitchCount % 4 == 0) {
+        AdMobService.maybeShowInterstitial();
+      }
+    }
     setState(() => _tab = newTab);
     if (_mainScrollCtrl.hasClients) {
       _mainScrollCtrl.jumpTo(0);
@@ -725,6 +732,40 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     } finally {
       if (mounted) setState(() => _searchingLocalities = false);
     }
+  }
+
+  Future<void> _onLocalitySearchSubmitted(String query) async {
+    _searchDebounce?.cancel();
+    final q = query.trim();
+    if (q.isEmpty) return;
+    if (_searchResults.isEmpty || _searchingLocalities) {
+      await _runLocalitySearch(q);
+    }
+    if (!mounted || _searchResults.isEmpty) return;
+    final topLoc = _searchResults.first;
+    final locName = (topLoc['name'] as String?) ?? q;
+    await AdMobService.showInterstitialThen(
+      context,
+      lang: _lang,
+      nextLabel: locName,
+      bypassCooldown: true,
+      onContinue: () {
+        if (mounted) _evaluateSearchedLocality(topLoc);
+      },
+    );
+  }
+
+  Future<void> _openLocalityWithAd(Map<String, dynamic> loc) async {
+    final locName = (loc['name'] as String?) ?? '';
+    await AdMobService.showInterstitialThen(
+      context,
+      lang: _lang,
+      nextLabel: locName,
+      bypassCooldown: true,
+      onContinue: () {
+        if (mounted) _evaluateSearchedLocality(loc);
+      },
+    );
   }
 
   Future<void> _evaluateSearchedLocality(Map<String, dynamic> loc) async {
@@ -2403,7 +2444,9 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             child: TextField(
               controller: _localitySearchCtrl,
               autofocus: true,
+              textInputAction: TextInputAction.search,
               onChanged: _onLocalitySearchChanged,
+              onSubmitted: _onLocalitySearchSubmitted,
               style: const TextStyle(color: Colors.white, fontSize: 13),
               decoration: InputDecoration(
                 hintText: _tr(
@@ -2548,7 +2591,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                   final isLive = loc['source'] == 'geonames_live';
                   return InkWell(
                     borderRadius: BorderRadius.circular(10),
-                    onTap: () => _evaluateSearchedLocality(loc),
+                    onTap: () => _openLocalityWithAd(loc),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 9),
                       child: Row(
@@ -6029,6 +6072,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             _buildLiveWeatherCard(d['weather_current'] as Map<String, dynamic>),
           ],
           const SizedBox(height: 14),
+          WeerWiInlineAdCard(lang: _lang, placementTag: 'evening'),
+          const SizedBox(height: 14),
           _buildHorizonSimulatorCard(d),
           const SizedBox(height: 14),
           _buildCompassAndTurbulenceCard(d),
@@ -7191,6 +7236,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           ),
           const SizedBox(height: 12),
           _buildMonthGrid(days),
+          const SizedBox(height: 12),
+          WeerWiInlineAdCard(lang: _lang, placementTag: 'calendar'),
           if (_selectedDayData != null) ...[
             const SizedBox(height: 14),
             _buildSelectedDayDetail(_selectedDayData!),
@@ -7469,6 +7516,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           _buildConjunctionBanner(h),
           const SizedBox(height: 16),
           _buildWorldTop5Card(),
+          const SizedBox(height: 14),
+          WeerWiInlineAdCard(lang: _lang, placementTag: 'ramadan'),
           const SizedBox(height: 16),
           _buildCityEveningsDetail(h),
           const SizedBox(height: 16),
@@ -8073,6 +8122,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             ),
           ),
         ),
+        const SizedBox(height: 10),
+        WeerWiInlineAdCard(lang: _lang, placementTag: 'regions'),
         const SizedBox(height: 12),
         Glass(
           accent: kCyan,

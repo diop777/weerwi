@@ -2,11 +2,11 @@ import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatf
 import 'package:flutter/material.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 
-/// Service Google AdMob natif (Android & iOS) — respectueux, anti-spam et prêt pour la production.
-/// Pour injecter vos vrais IDs AdMob au build release :
-///   flutter build appbundle --release \
-///     --dart-define=ADMOB_ANDROID_BANNER_ID=ca-app-pub-XXXX/YYYY \
-///     --dart-define=ADMOB_ANDROID_INTERSTITIAL_ID=ca-app-pub-XXXX/ZZZZ
+/// Service Google AdMob natif (Android & iOS) — multi-emplacements rentables, respectueux et anti-spam.
+/// Emplacements actifs :
+///   1. Bannière adaptative permanente au-dessus de la barre de navigation (WeerWiAdBanner)
+///   2. Encarts AdMob Large Banner (320x100, fort eCPM) intégrés dans Ce soir, Calendrier, Ramadan & Régions (WeerWiInlineAdCard)
+///   3. Interstitiel avant ouverture d'un village/ville recherché (Entrée ou clic) + téléchargement PDF + navigation espacée
 class AdMobService {
   static bool _initialized = false;
   static bool adsDisabled = false; // Passe à true automatiquement pour les abonnés WeerWi Pro
@@ -22,6 +22,14 @@ class AdMobService {
     'ADMOB_IOS_BANNER_ID',
     defaultValue: 'ca-app-pub-3940256099942544/2934735716',
   );
+  static const String _androidInlineBannerId = String.fromEnvironment(
+    'ADMOB_ANDROID_INLINE_ID',
+    defaultValue: 'ca-app-pub-3940256099942544/6300978111',
+  );
+  static const String _iosInlineBannerId = String.fromEnvironment(
+    'ADMOB_IOS_INLINE_ID',
+    defaultValue: 'ca-app-pub-3940256099942544/2934735716',
+  );
   static const String _androidInterstitialId = String.fromEnvironment(
     'ADMOB_ANDROID_INTERSTITIAL_ID',
     defaultValue: 'ca-app-pub-3940256099942544/1033173712',
@@ -33,6 +41,7 @@ class AdMobService {
 
   static bool get _isIos => defaultTargetPlatform == TargetPlatform.iOS;
   static String get bannerUnitId => _isIos ? _iosBannerId : _androidBannerId;
+  static String get inlineBannerUnitId => _isIos ? _iosInlineBannerId : _androidInlineBannerId;
   static String get interstitialUnitId => _isIos ? _iosInterstitialId : _androidInterstitialId;
 
   static Future<void> init() async {
@@ -62,21 +71,75 @@ class AdMobService {
     } catch (_) {}
   }
 
-  /// Affiche un interstitiel respectueux (au maximum 1 fois toutes les 5 minutes, uniquement sur action naturelle).
-  static void maybeShowInterstitial() {
-    if (adsDisabled) return;
+  static bool _canShow({required bool bypassCooldown}) {
+    if (adsDisabled) return false;
     final now = DateTime.now();
+    final minSeconds = bypassCooldown ? 20 : 110;
     if (_lastInterstitialShownAt != null &&
-        now.difference(_lastInterstitialShownAt!).inMinutes < 5) {
+        now.difference(_lastInterstitialShownAt!).inSeconds < minSeconds) {
+      return false;
+    }
+    return true;
+  }
+
+  /// Affiche un interstitiel AdMob AVANT d'exécuter [onContinue] (ex: ouverture d'un village recherché).
+  /// Si aucune pub n'est prête ou si le délai anti-spam est actif, exécute [onContinue] immédiatement.
+  static Future<void> showInterstitialThen(
+    BuildContext context, {
+    required VoidCallback onContinue,
+    String lang = 'fr',
+    String? nextLabel,
+    bool bypassCooldown = false,
+  }) async {
+    if (!_canShow(bypassCooldown: bypassCooldown)) {
+      onContinue();
       return;
     }
+    final ad = _interstitial;
+    if (ad == null) {
+      _preloadInterstitial();
+      onContinue();
+      return;
+    }
+    _interstitial = null;
+    _lastInterstitialShownAt = DateTime.now();
+    bool continued = false;
+    void finish() {
+      if (continued) return;
+      continued = true;
+      onContinue();
+    }
+
+    ad.fullScreenContentCallback = FullScreenContentCallback(
+      onAdDismissedFullScreenContent: (a) {
+        a.dispose();
+        _preloadInterstitial();
+        finish();
+      },
+      onAdFailedToShowFullScreenContent: (a, _) {
+        a.dispose();
+        _preloadInterstitial();
+        finish();
+      },
+    );
+    try {
+      ad.show();
+    } catch (_) {
+      ad.dispose();
+      finish();
+    }
+  }
+
+  /// Affiche un interstitiel respectueux sur action naturelle (téléchargement PDF, changement d'onglet espacé).
+  static void maybeShowInterstitial() {
+    if (!_canShow(bypassCooldown: false)) return;
     final ad = _interstitial;
     if (ad == null) {
       _preloadInterstitial();
       return;
     }
     _interstitial = null;
-    _lastInterstitialShownAt = now;
+    _lastInterstitialShownAt = DateTime.now();
     ad.fullScreenContentCallback = FullScreenContentCallback(
       onAdDismissedFullScreenContent: (a) {
         a.dispose();
@@ -159,6 +222,102 @@ class _WeerWiAdBannerState extends State<WeerWiAdBanner> {
         width: _banner!.size.width.toDouble(),
         height: _banner!.size.height.toDouble(),
         child: AdWidget(ad: _banner!),
+      ),
+    );
+  }
+}
+
+/// Encart publicitaire AdMob intégré proprement dans le flux (320x100 Large Banner à fort eCPM).
+class WeerWiInlineAdCard extends StatefulWidget {
+  final String lang;
+  final String placementTag;
+  const WeerWiInlineAdCard({super.key, this.lang = 'fr', this.placementTag = 'feed'});
+
+  @override
+  State<WeerWiInlineAdCard> createState() => _WeerWiInlineAdCardState();
+}
+
+class _WeerWiInlineAdCardState extends State<WeerWiInlineAdCard> {
+  BannerAd? _banner;
+  bool _loaded = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  void _load() {
+    if (AdMobService.adsDisabled) return;
+    try {
+      final ad = BannerAd(
+        adUnitId: AdMobService.inlineBannerUnitId,
+        size: AdSize.largeBanner,
+        request: const AdRequest(),
+        listener: BannerAdListener(
+          onAdLoaded: (_) {
+            if (mounted) setState(() => _loaded = true);
+          },
+          onAdFailedToLoad: (a, _) {
+            a.dispose();
+            if (mounted) setState(() => _loaded = false);
+          },
+        ),
+      );
+      _banner = ad;
+      ad.load();
+    } catch (_) {}
+  }
+
+  @override
+  void dispose() {
+    _banner?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (AdMobService.adsDisabled || !_loaded || _banner == null) {
+      return const SizedBox.shrink();
+    }
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFF101638).withOpacity(0.85),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFFFD56B).withOpacity(0.24)),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFD56B).withOpacity(0.18),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: const Text(
+                  'AD',
+                  style: TextStyle(color: Color(0xFFFFD56B), fontSize: 8.5, fontWeight: FontWeight.w900),
+                ),
+              ),
+              const SizedBox(width: 6),
+              const Text(
+                'Sponsorisé',
+                style: TextStyle(color: Colors.white38, fontSize: 9.5, fontWeight: FontWeight.w600),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          SizedBox(
+            width: _banner!.size.width.toDouble(),
+            height: _banner!.size.height.toDouble(),
+            child: AdWidget(ad: _banner!),
+          ),
+        ],
       ),
     );
   }
