@@ -42,3 +42,19 @@ Ajoutez simplement vos clés dans les variables d'environnement du serveur (voir
    ```
    - APK testable directement sur téléphone : `flutter/build/app/outputs/flutter-apk/app-release.apk`
    - AAB prêt pour Google Play Console : `flutter/build/app/outputs/bundle/release/app-release.aab`
+
+## 4. Activer vos vrais revenus Google AdMob (Android & iOS)
+WeerWi intègre déjà le SDK officiel **`google_mobile_ads`** (bannière adaptative discrète au-dessus de la barre de navigation + interstitiel anti-spam limité à 1 fois / 5 min après téléchargement PDF, jamais pendant la Qibla).
+
+1. Créez votre application sur [admob.google.com](https://admob.google.com) et récupérez vos IDs :
+   - **Android App ID** → remplacez `ca-app-pub-3940256099942544~3347511713` dans `flutter/android/app/src/main/AndroidManifest.xml`.
+   - **iOS App ID** → remplacez `ca-app-pub-3940256099942544~1458002511` dans `flutter/ios/Runner/Info.plist`.
+2. Passez vos vrais **Ad Unit IDs** (Bannière & Interstitiel) directement au moment du build release :
+   ```bash
+   flutter build appbundle --release \
+     --dart-define=API_BASE=https://weerwi-app.onrender.com \
+     --dart-define=ADMOB_ANDROID_BANNER_ID=ca-app-pub-XXXX/BANNER_ANDROID \
+     --dart-define=ADMOB_ANDROID_INTERSTITIAL_ID=ca-app-pub-XXXX/INTER_ANDROID
+   ```
+   *(Pour iOS : utilisez `ADMOB_IOS_BANNER_ID` et `ADMOB_IOS_INTERSTITIAL_ID`.)*
+

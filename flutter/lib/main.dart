@@ -13,6 +13,7 @@ import 'package:flutter_compass/flutter_compass.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:share_plus/share_plus.dart';
 
+import 'admob_service.dart';
 import 'cosmic.dart';
 import 'data.dart';
 import 'i18n.dart';
@@ -23,6 +24,9 @@ void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   try {
     await Firebase.initializeApp();
+  } catch (_) {}
+  try {
+    await AdMobService.init();
   } catch (_) {}
   runApp(const WeerWiApp());
 }
@@ -5422,19 +5426,23 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       (2, Icons.mosque_rounded, 'Ramadan'),
       (3, Icons.map_rounded, _tr('Régions', 'Regions')),
     ];
-    return Container(
-      decoration: BoxDecoration(
-        color: const Color(0xFF0A0D22).withOpacity(0.96),
-        border: Border(top: BorderSide(color: Colors.white.withOpacity(0.12))),
-      ),
-      padding: const EdgeInsets.only(top: 6, bottom: 6),
-      child: Directionality(
-        textDirection: isRtlLang(_lang) ? TextDirection.rtl : TextDirection.ltr,
-        child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            children: items.map((item) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (_modal == _PhoneModal.none) WeerWiAdBanner(lang: _lang),
+        Container(
+          decoration: BoxDecoration(
+            color: const Color(0xFF0A0D22).withOpacity(0.96),
+            border: Border(top: BorderSide(color: Colors.white.withOpacity(0.12))),
+          ),
+          padding: const EdgeInsets.only(top: 6, bottom: 6),
+          child: Directionality(
+            textDirection: isRtlLang(_lang) ? TextDirection.rtl : TextDirection.ltr,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: items.map((item) {
               final sel = _tab == item.$1;
               return Expanded(
                 child: InkWell(
@@ -5475,6 +5483,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         ],
       ),
       ),
+        ),
+      ],
     );
   }
 
@@ -6135,6 +6145,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           ),
         );
       }
+      AdMobService.maybeShowInterstitial();
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

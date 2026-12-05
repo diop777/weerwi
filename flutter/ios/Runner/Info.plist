@@ -12,6 +12,17 @@
 	<string>WeerWi uses your GPS location to compute exact lunar crescent visibility, sunset/moonset times, and country weather alerts for your locality.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>WeerWi uses your location to deliver automatic sunset observation reminders and local weather alerts.</string>
+	<key>GADApplicationIdentifier</key>
+	<string>ca-app-pub-3940256099942544~1458002511</string>
+	<key>NSUserTrackingUsageDescription</key>
+	<string>WeerWi uses this identifier to display respectful, relevant ads that keep lunar ephemeris, prayer times, and Qibla free for everyone.</string>
+	<key>SKAdNetworkItems</key>
+	<array>
+		<dict>
+			<key>SKAdNetworkIdentifier</key>
+			<string>cstr6suwn9.skadnetwork</string>
+		</dict>
+	</array>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>remote-notification</string>
