@@ -6207,18 +6207,19 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
 
   Widget _buildPrayerTimesAndQiblaCard(Map<String, dynamic> d) {
     final p = (d['prayers'] as Map<String, dynamic>?) ?? {};
+    final iq = (p['iqamah'] as Map<String, dynamic>?) ?? {};
     final q = (d['qibla'] as Map<String, dynamic>?) ?? {};
     final pShift = (d['prayer_shift'] as Map<String, dynamic>?) ?? {};
     final qDeg = toD(q['bearing_deg']);
     final qKm = q['distance_km'];
 
     final slots = [
-      ('Fajr', (p['fajr'] as String?) ?? '—', Icons.bedtime_rounded),
-      (_tr('Lever', 'Sunrise'), (p['sunrise'] as String?) ?? '—', Icons.wb_twilight_rounded),
-      ('Dhuhr', (p['dhuhr'] as String?) ?? '—', Icons.wb_sunny_rounded),
-      ('Asr', (p['asr'] as String?) ?? '—', Icons.sunny_snowing),
-      ('Maghrib', (p['maghrib'] as String?) ?? '—', Icons.nights_stay_rounded),
-      ('Isha', (p['isha'] as String?) ?? '—', Icons.dark_mode_rounded),
+      ('Fajr', (p['fajr'] as String?) ?? '—', iq['fajr'] as String?, Icons.bedtime_rounded),
+      (_tr('Lever', 'Sunrise'), (p['sunrise'] as String?) ?? '—', null, Icons.wb_twilight_rounded),
+      ('Dhuhr', (p['dhuhr'] as String?) ?? '—', iq['dhuhr'] as String?, Icons.wb_sunny_rounded),
+      ('Asr', (p['asr'] as String?) ?? '—', iq['asr'] as String?, Icons.sunny_snowing),
+      ('Maghrib', (p['maghrib'] as String?) ?? '—', iq['maghrib'] as String?, Icons.nights_stay_rounded),
+      ('Isha', (p['isha'] as String?) ?? '—', iq['isha'] as String?, Icons.dark_mode_rounded),
     ];
 
     return Glass(
@@ -6331,18 +6332,27 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               style: TextStyle(color: kCyan.withOpacity(0.88), fontSize: 9.8, fontWeight: FontWeight.w700),
             ),
           ],
-          const SizedBox(height: 10),
+          const SizedBox(height: 3),
+          Text(
+            _tr(
+              'Adhan = entrée astronomique exacte • Mosquée = Iqamah (congrégation)',
+              'Adhan = exact astronomical entry • Mosque = congregation (Iqamah)',
+            ),
+            style: const TextStyle(color: Colors.white38, fontSize: 9.0, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 8),
           GridView.count(
             crossAxisCount: 3,
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
             mainAxisSpacing: 6,
             crossAxisSpacing: 6,
-            childAspectRatio: 2.05,
+            childAspectRatio: 1.58,
             children: slots.map((s) {
               final isMaghrib = s.$1 == 'Maghrib';
+              final iqTime = s.$3;
               return Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
                 decoration: BoxDecoration(
                   color: isMaghrib ? kGold.withOpacity(0.16) : Colors.white.withOpacity(0.04),
                   borderRadius: BorderRadius.circular(11),
@@ -6360,15 +6370,28 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                         fontWeight: FontWeight.w700,
                       ),
                     ),
-                    const SizedBox(height: 2),
+                    const SizedBox(height: 1),
                     Text(
                       s.$2,
                       style: TextStyle(
                         color: isMaghrib ? kGold : Colors.white,
-                        fontSize: 12.5,
+                        fontSize: 13.0,
                         fontWeight: FontWeight.w900,
                       ),
                     ),
+                    if (iqTime != null && iqTime.isNotEmpty) ...[
+                      const SizedBox(height: 1),
+                      Text(
+                        '${_tr('Mosquée', 'Mosque')} $iqTime',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: isMaghrib ? kGold.withOpacity(0.9) : kGreen.withOpacity(0.9),
+                          fontSize: 8.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               );

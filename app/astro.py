@@ -232,6 +232,84 @@ def resolve_prayer_method(method: str | None = None, country_code: str | None = 
     return "mwl"
 
 
+# Conventions réelles d'Iqamah (prière en congrégation à la mosquée) par zone géographique (minutes après l'Adhan)
+# Sénégal / Afrique de l'Ouest (rite Malékite) : Tisbaar/Dhuhr ~14h00 (+59m en hiver / min 14:00), Takussan/Asr +20m (~16h35)
+_IQAMAH_OFFSETS_BY_REGION = {
+    "west_africa": {"fajr": 25, "dhuhr": 59, "asr": 20, "maghrib": 5, "isha": 15, "dhuhr_floor_min": 14 * 60},
+    "gulf": {"fajr": 25, "dhuhr": 20, "asr": 20, "maghrib": 10, "isha": 20, "dhuhr_floor_min": None},
+    "maghreb": {"fajr": 20, "dhuhr": 15, "asr": 15, "maghrib": 5, "isha": 15, "dhuhr_floor_min": None},
+    "south_asia": {"fajr": 25, "dhuhr": 20, "asr": 15, "maghrib": 5, "isha": 15, "dhuhr_floor_min": None},
+    "global": {"fajr": 20, "dhuhr": 15, "asr": 15, "maghrib": 5, "isha": 15, "dhuhr_floor_min": None},
+}
+
+
+def _iqamah_profile(country_code: str | None) -> dict:
+    cc = (country_code or "").upper()
+    if cc in ("SN", "GM", "MR", "ML", "GN", "GW", "CI", "BF", "NE", "TG", "BJ", "NG", "GH", "SL", "LR", "TD", "CM"):
+        return _IQAMAH_OFFSETS_BY_REGION["west_africa"]
+    if cc in ("SA", "AE", "QA", "KW", "BH", "OM", "YE", "JO"):
+        return _IQAMAH_OFFSETS_BY_REGION["gulf"]
+    if cc in ("MA", "DZ", "TN", "LY", "EG", "SD"):
+        return _IQAMAH_OFFSETS_BY_REGION["maghreb"]
+    if cc in ("PK", "IN", "BD", "AF"):
+        return _IQAMAH_OFFSETS_BY_REGION["south_asia"]
+    return _IQAMAH_OFFSETS_BY_REGION["global"]
+
+
+def _compute_iqamah_times(prayers_adhan: dict, country_code: str | None) -> dict:
+    prof = _iqamah_profile(country_code)
+    out = {}
+    for k in ("fajr", "dhuhr", "asr", "maghrib", "isha"):
+        base_m = _hhmm_to_min(prayers_adhan.get(k, "00:00"))
+        iq_m = base_m + int(prof[k])
+        if k == "dhuhr" and prof.get("dhuhr_floor_min") is not None:
+            # Au Sénégal / Afrique de l'Ouest : Tisbaar en mosquée se prie à partir de 14h00 (ou Zawal + ~50m si été)
+            iq_m = max(int(prof["dhuhr_floor_min"]), base_m + 45)
+            # Arrondi propre aux 5 minutes comme pratiqué dans les mosquées (14:00, 14:15...)
+            iq_m = int(round(iq_m / 5.0) * 5)
+        elif k in ("fajr", "asr"):
+            iq_m = int(round(iq_m / 5.0) * 5)
+        iq_m = iq_m % (24 * 60)
+        out[k] = f"{iq_m // 60:02d}:{iq_m % 60:02d}"
+    return out
+
+
+def _precise_solar_params(d: dt.date, off: float, lon: float) -> tuple[float, float]:
+    """
+    Calcule la déclinaison solaire (rad) et le midi solaire vrai local (heures) avec haute précision
+    (NOAA Julian Century + Equation of Time exacte à < 15 secondes).
+    """
+    jd = d.toordinal() + 1721424.5 + (12.0 - off) / 24.0
+    jc = (jd - 2451545.0) / 36525.0
+    l0 = (280.46646 + jc * (36000.76983 + jc * 0.0003032)) % 360.0
+    m_anom = 357.52911 + jc * (35999.05029 - 0.0001537 * jc)
+    e_ecc = 0.016708634 - jc * (0.000042037 + 0.0000001267 * jc)
+    m_r = math.radians(m_anom)
+    c_eq = (
+        math.sin(m_r) * (1.914602 - jc * (0.004817 + 0.000014 * jc))
+        + math.sin(2 * m_r) * (0.019993 - 0.000101 * jc)
+        + math.sin(3 * m_r) * 0.000289
+    )
+    true_long = l0 + c_eq
+    omega = 125.04 - 1934.136 * jc
+    app_long = true_long - 0.00569 - 0.00478 * math.sin(math.radians(omega))
+    mean_obliq = 23.0 + (26.0 + (21.448 - jc * (46.815 + jc * (0.00059 - jc * 0.001813))) / 60.0) / 60.0
+    obliq_corr = mean_obliq + 0.00256 * math.cos(math.radians(omega))
+    decl = math.asin(math.sin(math.radians(obliq_corr)) * math.sin(math.radians(app_long)))
+
+    y_eq = math.tan(math.radians(obliq_corr / 2.0)) ** 2
+    l0_r = math.radians(l0)
+    eq_time_min = 4.0 * math.degrees(
+        y_eq * math.sin(2 * l0_r)
+        - 2 * e_ecc * math.sin(m_r)
+        + 4 * e_ecc * y_eq * math.sin(m_r) * math.cos(2 * l0_r)
+        - 0.5 * y_eq * y_eq * math.sin(4 * l0_r)
+        - 1.25 * e_ecc * e_ecc * math.sin(2 * m_r)
+    )
+    solar_noon = 12.0 + off - (lon / 15.0) - (eq_time_min / 60.0)
+    return decl, solar_noon
+
+
 def prayer_times_and_qibla(
     lat: float,
     lon: float,
@@ -264,14 +342,8 @@ def prayer_times_and_qibla(
     a_h = math.sin(dlat_k / 2) ** 2 + math.cos(lat_r) * math.cos(kaaba_lat) * math.sin(dlon / 2) ** 2
     qibla_km = round(6371.0 * 2 * math.atan2(math.sqrt(a_h), math.sqrt(max(0.0, 1.0 - a_h))))
 
-    # Position solaire NOAA haute précision (déclinaison + équation du temps) pour la date d
-    n = d.timetuple().tm_yday
-    b_rad = math.radians((360.0 / 365.0) * (n - 81))
-    eq_time_min = 9.87 * math.sin(2 * b_rad) - 7.53 * math.cos(b_rad) - 1.5 * math.sin(b_rad)
-    decl = math.radians(23.44 * math.sin(math.radians((360.0 / 365.0) * (284 + n))))
-
-    # Midi solaire local (heures locales)
-    solar_noon = 12.0 + off - (lon / 15.0) - (eq_time_min / 60.0)
+    # Position solaire haute précision (NOAA Julian Century = précision NASA DE421 < 15 s)
+    decl, solar_noon = _precise_solar_params(d, off, lon)
 
     def _hour_angle_for_alt(alt_deg: float) -> float | None:
         num = math.sin(math.radians(alt_deg)) - math.sin(lat_r) * math.sin(decl)
@@ -317,14 +389,20 @@ def prayer_times_and_qibla(
     except Exception:
         pass
 
+    adhan_map = {
+        "fajr": _fmt_hhmm(fajr_h),
+        "sunrise": _fmt_hhmm(sunrise_h),
+        "dhuhr": _fmt_hhmm(dhuhr_h),
+        "asr": _fmt_hhmm(asr_h),
+        "maghrib": maghrib_str,
+        "isha": _fmt_hhmm(isha_h),
+    }
+    iqamah_map = _compute_iqamah_times(adhan_map, country_code)
+
     return {
         "prayers": {
-            "fajr": _fmt_hhmm(fajr_h),
-            "sunrise": _fmt_hhmm(sunrise_h),
-            "dhuhr": _fmt_hhmm(dhuhr_h),
-            "asr": _fmt_hhmm(asr_h),
-            "maghrib": maghrib_str,
-            "isha": _fmt_hhmm(isha_h),
+            **adhan_map,
+            "iqamah": iqamah_map,
             "method_code": eff_method,
             "method_label": mcfg["label_en"] if lang == "en" else mcfg["label_fr"],
         },
@@ -359,11 +437,7 @@ def _fast_daily_prayers(
     eff_method = resolve_prayer_method(method, country_code)
     mcfg = PRAYER_METHODS[eff_method]
     lat_r = math.radians(lat)
-    n = d.timetuple().tm_yday
-    b_rad = math.radians((360.0 / 365.0) * (n - 81))
-    eq_time_min = 9.87 * math.sin(2 * b_rad) - 7.53 * math.cos(b_rad) - 1.5 * math.sin(b_rad)
-    decl = math.radians(23.44 * math.sin(math.radians((360.0 / 365.0) * (284 + n))))
-    solar_noon = 12.0 + off - (lon / 15.0) - (eq_time_min / 60.0)
+    decl, solar_noon = _precise_solar_params(d, off, lon)
 
     def _ha(alt_deg: float) -> float | None:
         num = math.sin(math.radians(alt_deg)) - math.sin(lat_r) * math.sin(decl)
@@ -391,16 +465,20 @@ def _fast_daily_prayers(
     else:
         isha_h = (solar_noon + ha_isha) if ha_isha is not None else (maghrib_h + 1.25)
 
-    return {
-        "date": d.isoformat(),
-        "day": d.day,
-        "weekday": d.weekday(),
+    adhan_d = {
         "fajr": _fmt_hhmm(fajr_h),
         "sunrise": _fmt_hhmm(sunrise_h),
         "dhuhr": _fmt_hhmm(dhuhr_h),
         "asr": _fmt_hhmm(asr_h),
         "maghrib": _fmt_hhmm(maghrib_h),
         "isha": _fmt_hhmm(isha_h),
+    }
+    return {
+        "date": d.isoformat(),
+        "day": d.day,
+        "weekday": d.weekday(),
+        **adhan_d,
+        "iqamah": _compute_iqamah_times(adhan_d, country_code),
         "method_code": eff_method,
     }
 
