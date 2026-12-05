@@ -12,6 +12,19 @@ class AdMobService {
   static bool adsDisabled = false; // Passe à true automatiquement pour les abonnés WeerWi Pro
   static InterstitialAd? _interstitial;
   static DateTime? _lastInterstitialShownAt;
+  static int _searchCounter = 0;
+  static int _searchInterstitialEvery = 2;
+  static int _searchCooldownSec = 60;
+  static int _tabCooldownSec = 120;
+  static bool _privacyOptionsRequired = false;
+
+  static bool get privacyOptionsRequired => _privacyOptionsRequired;
+
+  static void configureCadence({int? searchEvery, int? searchCooldownSec, int? tabCooldownSec}) {
+    if (searchEvery != null && searchEvery >= 1) _searchInterstitialEvery = searchEvery;
+    if (searchCooldownSec != null && searchCooldownSec >= 15) _searchCooldownSec = searchCooldownSec;
+    if (tabCooldownSec != null && tabCooldownSec >= 45) _tabCooldownSec = tabCooldownSec;
+  }
 
   // IDs de test officiels Google par défaut (remplacés par --dart-define en production)
   static const String _androidBannerId = String.fromEnvironment(
@@ -47,10 +60,53 @@ class AdMobService {
   static Future<void> init() async {
     if (_initialized || adsDisabled) return;
     try {
+      // 1. Demande officielle de consentement RGPD / EEE / UK (Google UMP intégré à google_mobile_ads)
+      final params = ConsentRequestParameters();
+      ConsentInformation.instance.requestConsentInfoUpdate(
+        params,
+        () async {
+          try {
+            ConsentForm.loadAndShowConsentFormIfRequired((FormError? formError) async {
+              final status = await ConsentInformation.instance.getPrivacyOptionsRequirementStatus();
+              _privacyOptionsRequired = status == PrivacyOptionsRequirementStatus.required;
+              if (await ConsentInformation.instance.canRequestAds()) {
+                await _startMobileAdsSdk();
+              }
+            });
+          } catch (_) {
+            await _startMobileAdsSdk();
+          }
+        },
+        (FormError error) async {
+          // Hors EEE ou hors-ligne : initialisation standard sécurisée
+          await _startMobileAdsSdk();
+        },
+      );
+      if (await ConsentInformation.instance.canRequestAds()) {
+        await _startMobileAdsSdk();
+      }
+    } catch (_) {
+      await _startMobileAdsSdk();
+    }
+  }
+
+  static Future<void> _startMobileAdsSdk() async {
+    if (_initialized || adsDisabled) return;
+    try {
       await MobileAds.instance.initialize();
       _initialized = true;
       _preloadInterstitial();
     } catch (_) {}
+  }
+
+  /// Permet à l'utilisateur de modifier ses préférences publicitaires RGPD depuis Profil.
+  static Future<bool> showPrivacyOptionsForm(BuildContext context, {String lang = 'fr'}) async {
+    try {
+      ConsentForm.showPrivacyOptionsForm((FormError? formError) {});
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   static void _preloadInterstitial() {
@@ -74,7 +130,13 @@ class AdMobService {
   static bool _canShow({required bool bypassCooldown}) {
     if (adsDisabled) return false;
     final now = DateTime.now();
-    final minSeconds = bypassCooldown ? 20 : 110;
+    if (bypassCooldown) {
+      _searchCounter++;
+      if (_searchCounter > 1 && (_searchCounter % _searchInterstitialEvery) != 1) {
+        return false;
+      }
+    }
+    final minSeconds = bypassCooldown ? _searchCooldownSec : _tabCooldownSec;
     if (_lastInterstitialShownAt != null &&
         now.difference(_lastInterstitialShownAt!).inSeconds < minSeconds) {
       return false;

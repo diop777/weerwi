@@ -1,10 +1,11 @@
-name: WeerWi CI, Web & Android APK Build
+name: WeerWi CI, Web, Android APK & Play Store AAB Release
 
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 jobs:
   backend-tests:
@@ -14,10 +15,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -r app/requirements.txt pytest
+      - run: pip install -r app/requirements.txt
       - run: cd app && pytest test_weerwi.py -q
 
-  flutter-tests-web-and-apk:
+  flutter-tests-web-and-android:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -28,10 +29,24 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-      - run: cd flutter && flutter pub get && flutter test test/qibla_compass_test.dart
+      - run: cd flutter && flutter pub get && flutter test
       - run: cd flutter && flutter build web --no-wasm-dry-run
-      - run: cd flutter && flutter build apk --release --dart-define=API_BASE=https://weerwi-app.onrender.com
+      - name: Build Android APK & Play Store AAB
+        run: |
+          cd flutter
+          flutter build apk --release \
+            --dart-define=API_BASE_URL=${{ secrets.WEERWI_API_BASE_URL || 'https://weerwi-app.onrender.com' }} \
+            --dart-define=ADMOB_ANDROID_BANNER_ID=${{ secrets.ADMOB_ANDROID_BANNER_ID || 'ca-app-pub-3940256099942544/6300978111' }} \
+            --dart-define=ADMOB_ANDROID_INLINE_ID=${{ secrets.ADMOB_ANDROID_INLINE_ID || 'ca-app-pub-3940256099942544/6300978111' }} \
+            --dart-define=ADMOB_ANDROID_INTERSTITIAL_ID=${{ secrets.ADMOB_ANDROID_INTERSTITIAL_ID || 'ca-app-pub-3940256099942544/1033173712' }}
+          flutter build appbundle --release \
+            --dart-define=API_BASE_URL=${{ secrets.WEERWI_API_BASE_URL || 'https://weerwi-app.onrender.com' }} \
+            --dart-define=ADMOB_ANDROID_BANNER_ID=${{ secrets.ADMOB_ANDROID_BANNER_ID || 'ca-app-pub-3940256099942544/6300978111' }} \
+            --dart-define=ADMOB_ANDROID_INLINE_ID=${{ secrets.ADMOB_ANDROID_INLINE_ID || 'ca-app-pub-3940256099942544/6300978111' }} \
+            --dart-define=ADMOB_ANDROID_INTERSTITIAL_ID=${{ secrets.ADMOB_ANDROID_INTERSTITIAL_ID || 'ca-app-pub-3940256099942544/1033173712' }}
       - uses: actions/upload-artifact@v4
         with:
-          name: weerwi-android-apk
-          path: flutter/build/app/outputs/flutter-apk/app-release.apk
+          name: weerwi-android-release
+          path: |
+            flutter/build/app/outputs/flutter-apk/app-release.apk
+            flutter/build/app/outputs/bundle/release/app-release.aab

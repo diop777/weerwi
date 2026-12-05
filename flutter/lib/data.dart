@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'i18n.dart';
+import 'services/offline_astro.dart';
 
 /// URL HTTPS de production configurable au build :
 ///   flutter build appbundle --dart-define=API_BASE_URL=https://weerwi-api.onrender.com
@@ -287,6 +288,34 @@ class Api {
         if (accessToken != null && accessToken!.isNotEmpty) 'Authorization': 'Bearer $accessToken',
       };
 
+  static String planTileTemplate = 'https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png';
+  static String satTileTemplate =
+      'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+
+  static String get baseUrl {
+    final u = buildUri('');
+    final s = u.toString();
+    return s.endsWith('/') ? s.substring(0, s.length - 1) : s;
+  }
+
+  static Future<Map<String, dynamic>> fetchClientConfig() async {
+    try {
+      final r = await http.get(buildUri('/config/client')).timeout(const Duration(seconds: 6));
+      if (r.statusCode == 200) {
+        final cfg = jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>;
+        final tiles = cfg['tiles'] as Map<String, dynamic>?;
+        if (tiles != null) {
+          final p = tiles['plan'] as String?;
+          final s = tiles['satellite'] as String?;
+          if (p != null && p.contains('{z}')) planTileTemplate = p;
+          if (s != null && s.contains('{z}')) satTileTemplate = s;
+        }
+        return cfg;
+      }
+    } catch (_) {}
+    return {};
+  }
+
   static Uri buildUri(String path, [Map<String, String>? q]) {
     final base = kIsWeb ? Uri.base : Uri.parse(kProdApiBaseUrl);
     return base.replace(path: path, queryParameters: q);
@@ -353,20 +382,39 @@ class Api {
     String lang = 'fr',
     String prayerMethod = 'auto',
   }) async {
-    final r = await http
-        .post(buildUri('/moon'),
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({
-              'latitude': c.lat,
-              'longitude': c.lon,
-              'date': isoDate(d),
-              'utc_offset': c.tz,
-              'lang': lang,
-              'country_code': c.countryCode,
-              'prayer_method': prayerMethod,
-            }))
-        .timeout(const Duration(seconds: 40));
-    return _decode(r);
+    final cacheKey = 'evening_${c.countryCode}_${c.name}_${isoDate(d)}_$prayerMethod';
+    try {
+      final r = await http
+          .post(buildUri('/moon'),
+              headers: {'Content-Type': 'application/json'},
+              body: jsonEncode({
+                'latitude': c.lat,
+                'longitude': c.lon,
+                'date': isoDate(d),
+                'utc_offset': c.tz,
+                'lang': lang,
+                'country_code': c.countryCode,
+                'prayer_method': prayerMethod,
+              }))
+          .timeout(const Duration(seconds: 40));
+      final data = await _decode(r);
+      await LocalCache.putJson(cacheKey, data);
+      return data;
+    } catch (_) {
+      final cached = await LocalCache.getJson(cacheKey);
+      if (cached != null) {
+        return {...cached, 'offline_mode': true};
+      }
+      return OfflineAstroEngine.buildOfflineTonightFallback(
+        lat: c.lat,
+        lon: c.lon,
+        utcOffsetHours: c.tz,
+        dateIso: isoDate(d),
+        countryCode: c.countryCode,
+        lang: lang,
+        prayerMethod: prayerMethod,
+      );
+    }
   }
 
   static Future<Map<String, dynamic>> qiblaLandmarks(double lat, double lon, {String lang = 'fr'}) async {
@@ -693,6 +741,35 @@ class Api {
         )
         .timeout(const Duration(seconds: 20));
     accessToken = null;
+    return _decode(r);
+  }
+
+  static Future<Map<String, dynamic>> registerPushToken({
+    required String subscriberId,
+    required String fcmToken,
+    required String platform,
+    required String countryCode,
+    required String lang,
+    required double lat,
+    required double lon,
+    required String city,
+  }) async {
+    final r = await http
+        .post(
+          buildUri('/notifications/register-token'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'subscriber_id': subscriberId,
+            'fcm_token': fcmToken,
+            'platform': platform,
+            'country_code': countryCode,
+            'lang': lang,
+            'lat': lat,
+            'lon': lon,
+            'city': city,
+          }),
+        )
+        .timeout(const Duration(seconds: 20));
     return _decode(r);
   }
 

@@ -1,8 +1,13 @@
 """
-WeerWi — Base de données SQLite persistante (utilisateurs, OTP, abonnés Push FCM/APNs, signalements Hilal).
+WeerWi — Couche de persistance Dual-Engine (PostgreSQL en production + SQLite en local).
 
-Stockage fiable sur disque (`app/weerwi.db`, surchargeable via la variable d'environnement `WEERWI_DB_PATH`).
-Aucune donnée n'est perdue lors des redémarrages du serveur.
+- Si la variable d'environnement `DATABASE_URL` commence par `postgres://` ou `postgresql://`,
+  WeerWi utilise automatiquement PostgreSQL (persistant sur Render, Railway, Supabase, AWS RDS, Docker).
+- Sinon, WeerWi utilise SQLite sur disque (`app/weerwi.db` ou `WEERWI_DB_PATH`).
+
+Inclut également :
+- Cache persistant clé/valeur (`kv_cache`) avec TTL pour protéger Photon / Open-Meteo contre le rate-limit.
+- Journalisation intégrée des erreurs client (`client_errors`) pour le monitoring open-source sans frais.
 """
 import datetime as dt
 import hashlib
@@ -12,94 +17,172 @@ import os
 import secrets
 import sqlite3
 import threading
+import time
+from typing import Any
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("WEERWI_DB_PATH") or os.path.join(_HERE, "weerwi.db")
+DATABASE_URL = (os.environ.get("DATABASE_URL") or "").strip()
 _LOCK = threading.RLock()
 
+_USE_PG = DATABASE_URL.startswith("postgres://") or DATABASE_URL.startswith("postgresql://")
+_psycopg2 = None
+_pg_extras = None
+if _USE_PG:
+    try:
+        import psycopg2 as _psycopg2  # type: ignore
+        import psycopg2.extras as _pg_extras  # type: ignore
+    except ImportError:
+        _USE_PG = False
 
-def _conn() -> sqlite3.Connection:
-    con = sqlite3.connect(DB_PATH, check_same_thread=False)
-    con.row_factory = sqlite3.Row
-    return con
+
+def db_engine_info() -> dict[str, Any]:
+    return {
+        "engine": "postgresql" if _USE_PG else "sqlite",
+        "persistent_cloud": _USE_PG,
+        "path": None if _USE_PG else DB_PATH,
+    }
+
+
+class _UnifiedConn:
+    """Adaptateur léger unifiant l'API sqlite3 (`?`) et psycopg2 (`%s`) avec lignes dictionnaire."""
+
+    def __init__(self, raw: Any, is_pg: bool):
+        self._raw = raw
+        self._is_pg = is_pg
+
+    def execute(self, sql: str, params: tuple | list | None = None):
+        if self._is_pg:
+            pg_sql = sql.replace("?", "%s")
+            cur = self._raw.cursor(cursor_factory=_pg_extras.RealDictCursor)
+            cur.execute(pg_sql, params or ())
+            return cur
+        return self._raw.execute(sql, params or ())
+
+    def commit(self) -> None:
+        self._raw.commit()
+
+    def close(self) -> None:
+        self._raw.close()
+
+
+def _conn() -> _UnifiedConn:
+    if _USE_PG and _psycopg2 is not None:
+        dsn = DATABASE_URL.replace("postgres://", "postgresql://", 1) if DATABASE_URL.startswith("postgres://") else DATABASE_URL
+        raw = _psycopg2.connect(dsn)
+        return _UnifiedConn(raw, True)
+    raw = sqlite3.connect(DB_PATH, check_same_thread=False)
+    raw.row_factory = sqlite3.Row
+    return _UnifiedConn(raw, False)
+
+
+def _ddl_statements(is_pg: bool) -> list[str]:
+    pk_auto = "SERIAL PRIMARY KEY" if is_pg else "INTEGER PRIMARY KEY AUTOINCREMENT"
+    real_t = "DOUBLE PRECISION" if is_pg else "REAL"
+    return [
+        f"""
+        CREATE TABLE IF NOT EXISTS users (
+            id {pk_auto},
+            contact TEXT UNIQUE NOT NULL,
+            first_name TEXT NOT NULL DEFAULT '',
+            last_name TEXT NOT NULL DEFAULT '',
+            password_hash TEXT NOT NULL DEFAULT '',
+            channel TEXT NOT NULL DEFAULT 'sms',
+            country_code TEXT NOT NULL DEFAULT 'SN',
+            verified INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS otp_codes (
+            contact TEXT PRIMARY KEY,
+            code TEXT NOT NULL,
+            first_name TEXT NOT NULL DEFAULT '',
+            last_name TEXT NOT NULL DEFAULT '',
+            channel TEXT NOT NULL DEFAULT 'sms',
+            expires_at TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )
+        """,
+        f"""
+        CREATE TABLE IF NOT EXISTS subscribers (
+            subscriber_id TEXT PRIMARY KEY,
+            country_code TEXT NOT NULL DEFAULT 'SN',
+            lang TEXT NOT NULL DEFAULT 'fr',
+            enabled INTEGER NOT NULL DEFAULT 1,
+            topics_json TEXT NOT NULL DEFAULT '[]',
+            fcm_token TEXT NOT NULL DEFAULT '',
+            platform TEXT NOT NULL DEFAULT 'web',
+            lat {real_t},
+            lon {real_t},
+            city TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL
+        )
+        """,
+        f"""
+        CREATE TABLE IF NOT EXISTS sightings (
+            id {pk_auto},
+            reporter TEXT NOT NULL,
+            country_code TEXT NOT NULL,
+            city TEXT NOT NULL,
+            region TEXT NOT NULL DEFAULT '',
+            lat {real_t} NOT NULL,
+            lon {real_t} NOT NULL,
+            date_iso TEXT NOT NULL,
+            sighting_time TEXT NOT NULL DEFAULT '',
+            method TEXT NOT NULL DEFAULT 'naked_eye',
+            notes TEXT NOT NULL DEFAULT '',
+            astro_verdict TEXT NOT NULL DEFAULT '',
+            astro_odeh_v {real_t},
+            scientifically_plausible INTEGER NOT NULL DEFAULT 1,
+            status TEXT NOT NULL DEFAULT 'verified',
+            created_at TEXT NOT NULL
+        )
+        """,
+        f"""
+        CREATE TABLE IF NOT EXISTS push_dispatch_log (
+            id {pk_auto},
+            subscriber_id TEXT NOT NULL,
+            category TEXT NOT NULL,
+            country_code TEXT NOT NULL,
+            lang TEXT NOT NULL,
+            title TEXT NOT NULL,
+            body TEXT NOT NULL,
+            mode TEXT NOT NULL DEFAULT 'dry_run',
+            created_at TEXT NOT NULL
+        )
+        """,
+        f"""
+        CREATE TABLE IF NOT EXISTS kv_cache (
+            cache_key TEXT PRIMARY KEY,
+            payload_json TEXT NOT NULL,
+            expires_at {real_t} NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
+        f"""
+        CREATE TABLE IF NOT EXISTS client_errors (
+            id {pk_auto},
+            platform TEXT NOT NULL DEFAULT 'unknown',
+            app_version TEXT NOT NULL DEFAULT '',
+            error_type TEXT NOT NULL DEFAULT 'exception',
+            message TEXT NOT NULL,
+            stack_trace TEXT NOT NULL DEFAULT '',
+            context_json TEXT NOT NULL DEFAULT '{{}}',
+            created_at TEXT NOT NULL
+        )
+        """,
+    ]
 
 
 def init_db() -> None:
-    """Initialise le schéma SQLite (idempotent au démarrage du serveur)."""
+    """Initialise le schéma PostgreSQL ou SQLite (idempotent au démarrage du serveur)."""
     with _LOCK:
         con = _conn()
         try:
-            con.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS users (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    contact TEXT UNIQUE NOT NULL,
-                    first_name TEXT NOT NULL DEFAULT '',
-                    last_name TEXT NOT NULL DEFAULT '',
-                    password_hash TEXT NOT NULL DEFAULT '',
-                    channel TEXT NOT NULL DEFAULT 'sms',
-                    country_code TEXT NOT NULL DEFAULT 'SN',
-                    verified INTEGER NOT NULL DEFAULT 0,
-                    created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
-                );
-
-                CREATE TABLE IF NOT EXISTS otp_codes (
-                    contact TEXT PRIMARY KEY,
-                    code TEXT NOT NULL,
-                    first_name TEXT NOT NULL DEFAULT '',
-                    last_name TEXT NOT NULL DEFAULT '',
-                    channel TEXT NOT NULL DEFAULT 'sms',
-                    expires_at TEXT NOT NULL,
-                    created_at TEXT NOT NULL
-                );
-
-                CREATE TABLE IF NOT EXISTS subscribers (
-                    subscriber_id TEXT PRIMARY KEY,
-                    country_code TEXT NOT NULL DEFAULT 'SN',
-                    lang TEXT NOT NULL DEFAULT 'fr',
-                    enabled INTEGER NOT NULL DEFAULT 1,
-                    topics_json TEXT NOT NULL DEFAULT '[]',
-                    fcm_token TEXT NOT NULL DEFAULT '',
-                    platform TEXT NOT NULL DEFAULT 'web',
-                    lat REAL,
-                    lon REAL,
-                    city TEXT NOT NULL DEFAULT '',
-                    updated_at TEXT NOT NULL
-                );
-
-                CREATE TABLE IF NOT EXISTS sightings (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    reporter TEXT NOT NULL,
-                    country_code TEXT NOT NULL,
-                    city TEXT NOT NULL,
-                    region TEXT NOT NULL DEFAULT '',
-                    lat REAL NOT NULL,
-                    lon REAL NOT NULL,
-                    date_iso TEXT NOT NULL,
-                    sighting_time TEXT NOT NULL DEFAULT '',
-                    method TEXT NOT NULL DEFAULT 'naked_eye',
-                    notes TEXT NOT NULL DEFAULT '',
-                    astro_verdict TEXT NOT NULL DEFAULT '',
-                    astro_odeh_v REAL,
-                    scientifically_plausible INTEGER NOT NULL DEFAULT 1,
-                    status TEXT NOT NULL DEFAULT 'verified',
-                    created_at TEXT NOT NULL
-                );
-
-                CREATE TABLE IF NOT EXISTS push_dispatch_log (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    subscriber_id TEXT NOT NULL,
-                    category TEXT NOT NULL,
-                    country_code TEXT NOT NULL,
-                    lang TEXT NOT NULL,
-                    title TEXT NOT NULL,
-                    body TEXT NOT NULL,
-                    mode TEXT NOT NULL DEFAULT 'dry_run',
-                    created_at TEXT NOT NULL
-                );
-                """
-            )
+            for stmt in _ddl_statements(con._is_pg):
+                con.execute(stmt)
             con.commit()
         finally:
             con.close()
@@ -124,6 +207,103 @@ def verify_password(password: str, stored: str) -> bool:
     _, salt, expected_hex = parts
     dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 120_000)
     return hmac.compare_digest(dk.hex(), expected_hex)
+
+
+# ─────────────────────────── Cache Persistant (Anti Rate-Limit) ───────────────────────────
+
+def cache_get(cache_key: str) -> Any | None:
+    now_ts = time.time()
+    with _LOCK:
+        con = _conn()
+        try:
+            row = con.execute(
+                "SELECT payload_json, expires_at FROM kv_cache WHERE cache_key = ?",
+                (cache_key,),
+            ).fetchone()
+            if not row:
+                return None
+            if float(row["expires_at"]) < now_ts:
+                con.execute("DELETE FROM kv_cache WHERE cache_key = ?", (cache_key,))
+                con.commit()
+                return None
+            return json.loads(row["payload_json"])
+        except Exception:
+            return None
+        finally:
+            con.close()
+
+
+def cache_set(cache_key: str, payload: Any, ttl_seconds: int = 21600) -> None:
+    exp = time.time() + max(60, ttl_seconds)
+    now_iso = _now_iso()
+    encoded = json.dumps(payload, ensure_ascii=False)
+    with _LOCK:
+        con = _conn()
+        try:
+            con.execute(
+                """
+                INSERT INTO kv_cache (cache_key, payload_json, expires_at, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(cache_key) DO UPDATE SET
+                  payload_json=excluded.payload_json,
+                  expires_at=excluded.expires_at,
+                  updated_at=excluded.updated_at
+                """,
+                (cache_key, encoded, exp, now_iso),
+            )
+            con.commit()
+        except Exception:
+            pass
+        finally:
+            con.close()
+
+
+# ─────────────────────────── Télémétrie & Suivi de Crashs (Open-Source) ───────────────────────────
+
+def log_client_error(
+    platform: str,
+    app_version: str,
+    error_type: str,
+    message: str,
+    stack_trace: str = "",
+    context: dict | None = None,
+) -> dict:
+    now = _now_iso()
+    with _LOCK:
+        con = _conn()
+        try:
+            con.execute(
+                """
+                INSERT INTO client_errors (platform, app_version, error_type, message, stack_trace, context_json, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    (platform or "unknown")[:32],
+                    (app_version or "")[:32],
+                    (error_type or "exception")[:64],
+                    (message or "")[:600],
+                    (stack_trace or "")[:2500],
+                    json.dumps(context or {}, ensure_ascii=False)[:1000],
+                    now,
+                ),
+            )
+            con.commit()
+            return {"recorded": True, "created_at": now}
+        finally:
+            con.close()
+
+
+def list_client_errors(limit: int = 30) -> list[dict]:
+    with _LOCK:
+        con = _conn()
+        try:
+            rows = con.execute(
+                "SELECT id, platform, app_version, error_type, message, created_at FROM client_errors ORDER BY id DESC LIMIT ?",
+                (max(1, min(limit, 100)),),
+            ).fetchall()
+            return [dict(r) for r in rows]
+        finally:
+            con.close()
 
 
 # ─────────────────────────── OTP & Comptes ───────────────────────────
@@ -208,7 +388,10 @@ def upsert_user(
                     (key, first_name.strip(), last_name.strip(), pw_hash, channel, country_code.upper(), int(verified), now, now),
                 )
             con.commit()
-            row = con.execute("SELECT id, contact, first_name, last_name, channel, country_code, verified, created_at FROM users WHERE contact = ?", (key,)).fetchone()
+            row = con.execute(
+                "SELECT id, contact, first_name, last_name, channel, country_code, verified, created_at FROM users WHERE contact = ?",
+                (key,),
+            ).fetchone()
             return dict(row) if row else {"contact": key}
         finally:
             con.close()
@@ -223,6 +406,7 @@ def delete_account(contact: str) -> dict:
             u_del = con.execute("DELETE FROM users WHERE contact = ?", (key,)).rowcount
             s_del = con.execute("DELETE FROM subscribers WHERE subscriber_id = ?", (key,)).rowcount
             con.execute("DELETE FROM otp_codes WHERE contact = ?", (key,))
+            con.execute("DELETE FROM push_dispatch_log WHERE subscriber_id = ?", (key,))
             con.commit()
             return {"deleted": True, "users_removed": u_del, "subscriptions_removed": s_del}
         finally:
@@ -254,6 +438,7 @@ def upsert_subscriber(
                     "world_top5_hilal", "country_weather_daily", "country_weather_warning",
                     "sunset_observation_reminder", "astronomical_conjunction",
                     "national_sentinel", "weather_turbulence", "white_days_full_moon",
+                    "prayer_times_change",
                 ]
             ))
             eff_token = fcm_token if fcm_token is not None else (existing["fcm_token"] if existing else "")
@@ -273,7 +458,8 @@ def upsert_subscriber(
             )
             con.commit()
             row = con.execute("SELECT * FROM subscribers WHERE subscriber_id = ?", (key,)).fetchone()
-            total = con.execute("SELECT COUNT(*) FROM subscribers WHERE enabled = 1").fetchone()[0]
+            total_row = con.execute("SELECT COUNT(*) AS cnt FROM subscribers WHERE enabled = 1").fetchone()
+            total = int(total_row["cnt"]) if isinstance(total_row, dict) or hasattr(total_row, "keys") else int(total_row[0])
             out = dict(row)
             out["enabled"] = bool(out["enabled"])
             out["topics"] = json.loads(out.pop("topics_json", "[]"))
@@ -336,33 +522,37 @@ def add_sighting(
     with _LOCK:
         con = _conn()
         try:
-            cur = con.execute(
-                """
+            sql_base = """
                 INSERT INTO sightings (
                     reporter, country_code, city, region, lat, lon, date_iso, sighting_time,
                     method, notes, astro_verdict, astro_odeh_v, scientifically_plausible, status, created_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    reporter.strip() or "Observateur",
-                    country_code.upper(),
-                    city.strip(),
-                    region.strip(),
-                    round(lat, 4),
-                    round(lon, 4),
-                    date_iso,
-                    sighting_time.strip(),
-                    method.strip() or "naked_eye",
-                    notes.strip()[:280],
-                    astro_verdict,
-                    astro_odeh_v,
-                    int(scientifically_plausible),
-                    status,
-                    now,
-                ),
+            """
+            params = (
+                reporter.strip() or "Observateur",
+                country_code.upper(),
+                city.strip(),
+                region.strip(),
+                round(lat, 4),
+                round(lon, 4),
+                date_iso,
+                sighting_time.strip(),
+                method.strip() or "naked_eye",
+                notes.strip()[:280],
+                astro_verdict,
+                astro_odeh_v,
+                int(scientifically_plausible),
+                status,
+                now,
             )
-            con.commit()
-            row = con.execute("SELECT * FROM sightings WHERE id = ?", (cur.lastrowid,)).fetchone()
+            if con._is_pg:
+                cur = con.execute(sql_base + " RETURNING *", params)
+                row = cur.fetchone()
+                con.commit()
+            else:
+                cur = con.execute(sql_base, params)
+                con.commit()
+                row = con.execute("SELECT * FROM sightings WHERE id = ?", (cur.lastrowid,)).fetchone()
             d = dict(row)
             d["scientifically_plausible"] = bool(d["scientifically_plausible"])
             return d

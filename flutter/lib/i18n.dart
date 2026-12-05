@@ -29,7 +29,7 @@ const List<UiLangOption> kSupportedLanguages = [
   UiLangOption('ko', '🇰🇷', '한국어', 'KO'),
 ];
 
-bool isRtlLang(String lang) => lang == 'ar';
+bool isRtlLang(String lang) => const {'ar', 'ur', 'fa', 'he'}.contains(lang.toLowerCase());
 
 const Map<String, String> kCountryNativeLang = {
   // Français

@@ -5,14 +5,60 @@ import 'package:flutter/material.dart';
 class AdMobService {
   static bool adsDisabled = false;
   static DateTime? _lastInterstitialShownAt;
+  static int _searchCounter = 0;
+  static int _searchInterstitialEvery = 2;
+  static int _searchCooldownSec = 60;
+  static int _tabCooldownSec = 120;
+
+  static bool get privacyOptionsRequired => true;
+
+  static void configureCadence({int? searchEvery, int? searchCooldownSec, int? tabCooldownSec}) {
+    if (searchEvery != null && searchEvery >= 1) _searchInterstitialEvery = searchEvery;
+    if (searchCooldownSec != null && searchCooldownSec >= 15) _searchCooldownSec = searchCooldownSec;
+    if (tabCooldownSec != null && tabCooldownSec >= 45) _tabCooldownSec = tabCooldownSec;
+  }
 
   static Future<void> init() async {}
   static void maybeShowInterstitial() {}
 
+  static Future<bool> showPrivacyOptionsForm(BuildContext context, {String lang = 'fr'}) async {
+    final isFr = lang == 'fr';
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF0E1434),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: Text(
+          isFr ? 'Préférences publicitaires (RGPD / UMP)' : 'Ad Privacy Preferences (GDPR / UMP)',
+          style: const TextStyle(color: Color(0xFFFFD56B), fontSize: 15, fontWeight: FontWeight.w800),
+        ),
+        content: Text(
+          isFr
+              ? 'Sur Android et iOS, ce bouton ouvre le formulaire officiel Google UMP permettant de choisir entre publicités personnalisées ou non personnalisées.'
+              : 'On Android and iOS, this opens the official Google UMP consent form to manage personalized or non-personalized ads.',
+          style: const TextStyle(color: Colors.white70, fontSize: 12.5, height: 1.45),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(isFr ? 'Compris' : 'Got it', style: const TextStyle(color: Color(0xFF5CE1E6))),
+          ),
+        ],
+      ),
+    );
+    return true;
+  }
+
   static bool _canShow({required bool bypassCooldown}) {
     if (adsDisabled) return false;
     final now = DateTime.now();
-    final minSeconds = bypassCooldown ? 8 : 90;
+    if (bypassCooldown) {
+      _searchCounter++;
+      if (_searchCounter > 1 && (_searchCounter % _searchInterstitialEvery) != 1) {
+        return false;
+      }
+    }
+    final minSeconds = bypassCooldown ? _searchCooldownSec : _tabCooldownSec;
     if (_lastInterstitialShownAt != null &&
         now.difference(_lastInterstitialShownAt!).inSeconds < minSeconds) {
       return false;

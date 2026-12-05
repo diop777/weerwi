@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_compass/flutter_compass.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -19,11 +20,27 @@ import 'data.dart';
 import 'i18n.dart';
 import 'prayer_notif.dart';
 import 'qibla_sensor.dart';
+import 'services/error_reporter.dart';
+import 'services/pdf_exporter.dart';
+import 'services/push_client.dart';
+import 'widgets/legal_and_account_sheets.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  WeerWiErrorReporter.installGlobalHandlers();
   try {
     await Firebase.initializeApp();
+  } catch (_) {}
+  try {
+    final cfg = await Api.fetchClientConfig();
+    final ads = cfg['ads'] as Map<String, dynamic>?;
+    if (ads != null) {
+      AdMobService.configureCadence(
+        searchEvery: ads['search_interstitial_every'] as int?,
+        searchCooldownSec: ads['search_interstitial_cooldown_sec'] as int?,
+        tabCooldownSec: ads['tab_interstitial_cooldown_sec'] as int?,
+      );
+    }
   } catch (_) {}
   try {
     await AdMobService.init();
@@ -39,6 +56,26 @@ class WeerWiApp extends StatelessWidget {
     return MaterialApp(
       title: 'WeerWi • Observatoire Lunaire',
       debugShowCheckedModeBanner: false,
+      localizationsDelegates: const [
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+      supportedLocales: const [
+        Locale('fr'),
+        Locale('en'),
+        Locale('ar'),
+        Locale('es'),
+        Locale('pt'),
+        Locale('de'),
+        Locale('it'),
+        Locale('tr'),
+        Locale('id'),
+        Locale('ru'),
+        Locale('zh'),
+        Locale('ja'),
+        Locale('ko'),
+      ],
       theme: ThemeData(
         brightness: Brightness.dark,
         useMaterial3: true,
@@ -250,6 +287,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   String? _selectedQiblaPoiName;
   String _prayerMethod = 'auto';
   int _prayerLeadMin = 0;
+  String _prayerSound = 'adhan';
   bool _downloadingPrayerPdf = false;
   int _tabSwitchCount = 0;
   Map<String, bool> _prayerAlarms = {
@@ -310,18 +348,14 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       });
     } catch (_) {}
     try {
-      final fm = FirebaseMessaging.instance;
-      await fm.requestPermission(alert: true, badge: true, sound: true);
-      final token = await fm.getToken();
-      if (token != null && token.isNotEmpty) {
-        await Api.registerFcmToken(
-          subscriberId: _authIdentity ?? 'device_${_city.countryCode}',
-          fcmToken: token,
-          platform: 'mobile',
-          city: _city,
-          lang: _lang,
-        );
-      }
+      await WeerWiPushClient.initAndRegister(
+        subscriberId: _authIdentity ?? 'device_${_city.countryCode}',
+        countryCode: _city.countryCode,
+        lang: _lang,
+        lat: _city.lat,
+        lon: _city.lon,
+        city: _city.name,
+      );
       FirebaseMessaging.onMessage.listen((msg) {
         if (!mounted) return;
         final notif = msg.notification;
@@ -343,6 +377,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     setState(() {
       _prayerMethod = (s['method'] as String?) ?? 'auto';
       _prayerLeadMin = (s['lead_minutes'] as int?) ?? 0;
+      _prayerSound = (s['sound'] as String?) ?? 'adhan';
       _prayerAlarms = Map<String, bool>.from((s['enabled'] as Map?) ?? _prayerAlarms);
     });
   }
@@ -351,6 +386,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     await PrayerReminderService.saveSettings(
       method: _prayerMethod,
       leadMinutes: _prayerLeadMin,
+      sound: _prayerSound,
       enabled: _prayerAlarms,
     );
     final p = (_eveningData?['prayers'] as Map<String, dynamic>?) ?? {};
@@ -361,6 +397,12 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         leadMinutes: _prayerLeadMin,
         cityName: _city.name,
         lang: _lang,
+        lat: _city.lat,
+        lon: _city.lon,
+        utcOffsetHours: _city.tz,
+        method: _prayerMethod,
+        countryCode: _city.countryCode,
+        sound: _prayerSound,
       );
     }
     if (reloadEvening) {
@@ -1098,12 +1140,31 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     final cacheKey = 'evening_${_city.countryCode}_${_city.name}_${isoDate(_date)}';
     try {
       final res = await Api.evening(_city, _date, lang: _lang, prayerMethod: _prayerMethod);
-      await LocalCache.putJson(cacheKey, res);
+      final isOfflineRes = res['offline_mode'] == true;
+      if (!isOfflineRes) {
+        await LocalCache.putJson(cacheKey, res);
+      }
       if (mounted) {
         setState(() {
           _eveningData = res;
-          _offlineMode = false;
+          _offlineMode = isOfflineRes;
         });
+      }
+      final prayersMap = (res['prayers'] as Map<String, dynamic>?) ?? {};
+      if (prayersMap.isNotEmpty) {
+        unawaited(PrayerReminderService.syncNativeAlarms(
+          prayers: prayersMap,
+          enabled: _prayerAlarms,
+          leadMinutes: _prayerLeadMin,
+          cityName: _city.name,
+          lang: _lang,
+          lat: _city.lat,
+          lon: _city.lon,
+          utcOffsetHours: _city.tz,
+          method: _prayerMethod,
+          countryCode: _city.countryCode,
+          sound: _prayerSound,
+        ));
       }
     } catch (_) {
       final cached = await LocalCache.getJson(cacheKey);
@@ -3669,8 +3730,11 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             ],
           ),
           const SizedBox(height: 10),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
+          Wrap(
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 4,
+            runSpacing: 2,
             children: [
               TextButton(
                 style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
@@ -3690,6 +3754,13 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                 }),
                 child: Text(_tr('Conditions', 'Terms of Service'),
                     style: const TextStyle(color: Colors.white54, fontSize: 10.5)),
+              ),
+              const Text('·', style: TextStyle(color: Colors.white30)),
+              TextButton(
+                style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                onPressed: () => AdMobService.showPrivacyOptionsForm(context, lang: _lang),
+                child: Text(_tr('Préférences pub (RGPD)', 'Ad Privacy (GDPR)'),
+                    style: const TextStyle(color: kCyan, fontSize: 10.5, fontWeight: FontWeight.w700)),
               ),
               const Text('·', style: TextStyle(color: Colors.white30)),
               TextButton(
@@ -4292,16 +4363,23 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                       children: [
                         for (int dx = -halfCols; dx <= halfCols; dx++)
                           Image.network(
-                            satellite
-                                ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/$zoom/${ty + dy}/${tx + dx}'
-                                : 'https://tile.openstreetmap.org/$zoom/${tx + dx}/${ty + dy}.png',
+                            (satellite ? Api.satTileTemplate : Api.planTileTemplate)
+                                .replaceAll('{z}', '$zoom')
+                                .replaceAll('{x}', '${tx + dx}')
+                                .replaceAll('{y}', '${ty + dy}'),
                             width: 256,
                             height: 256,
                             fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) => Container(
+                            errorBuilder: (_, __, ___) => Image.network(
+                              'https://tile.openstreetmap.org/$zoom/${tx + dx}/${ty + dy}.png',
                               width: 256,
                               height: 256,
-                              color: const Color(0xFF151E3F),
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, __, ___) => Container(
+                                width: 256,
+                                height: 256,
+                                color: const Color(0xFF151E3F),
+                              ),
                             ),
                           ),
                       ],
@@ -5171,6 +5249,45 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               ],
             ),
             const SizedBox(height: 8),
+            Row(
+              children: [
+                Text(
+                  _tr('Son de l’alarme (7 jours)', 'Alarm Sound (7 days)'),
+                  style: const TextStyle(color: Colors.white70, fontSize: 10.5, fontWeight: FontWeight.w700),
+                ),
+                const Spacer(),
+                _miniChip(
+                  _tr('🔊 Appel', '🔊 Adhan'),
+                  _prayerSound == 'adhan',
+                  kGreen,
+                  () {
+                    setState(() => _prayerSound = 'adhan');
+                    _saveAndSyncPrayerSettings();
+                  },
+                ),
+                const SizedBox(width: 4),
+                _miniChip(
+                  _tr('🔔 Doux', '🔔 Chime'),
+                  _prayerSound == 'chime',
+                  kCyan,
+                  () {
+                    setState(() => _prayerSound = 'chime');
+                    _saveAndSyncPrayerSettings();
+                  },
+                ),
+                const SizedBox(width: 4),
+                _miniChip(
+                  _tr('🔕 Muet', '🔕 Silent'),
+                  _prayerSound == 'silent',
+                  Colors.white60,
+                  () {
+                    setState(() => _prayerSound = 'silent');
+                    _saveAndSyncPrayerSettings();
+                  },
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
             ...prayerRows.map((row) {
               final on = _prayerAlarms[row.$1] == true;
               return Container(
@@ -5957,6 +6074,11 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (_offlineMode || (d?['offline_mode'] == true))
+          WeerWiOfflineBanner(
+            lang: _lang,
+            onRetry: _loadAllForCurrentCity,
+          ),
         Column(
           children: [
             SizedBox(
@@ -6165,15 +6287,14 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     try {
       final safeCity = _city.name.replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_');
       final filename = 'WeerWi_Prieres_${safeCity}_${_date.year}-${_date.month.toString().padLeft(2, '0')}.pdf';
-      if (kIsWeb) {
-        final url = Api.prayersPdfUrl(_city, _date, lang: _lang, prayerMethod: _prayerMethod);
-        QiblaWebSensor.downloadUrl(url, filename);
-      } else {
-        final bytes = await Api.downloadPrayersPdfBytes(_city, _date, lang: _lang, prayerMethod: _prayerMethod);
-        await Share.shareXFiles(
-          [XFile.fromData(Uint8List.fromList(bytes), mimeType: 'application/pdf', name: filename)],
-          subject: filename,
-        );
+      final url = Api.prayersPdfUrl(_city, _date, lang: _lang, prayerMethod: _prayerMethod);
+      final ok = await WeerWiPdfExporter.downloadOrSharePdf(
+        url: url,
+        filename: filename,
+        shareSubject: _tr('WeerWi — Horaires de Prière (${_city.name})', 'WeerWi — Prayer Times (${_city.name})'),
+      );
+      if (!ok) {
+        throw Exception('PDF export failed');
       }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

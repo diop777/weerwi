@@ -1,3 +1,9 @@
+databases:
+  - name: weerwi-db
+    plan: free
+    databaseName: weerwi
+    user: weerwi
+
 services:
   - type: web
     name: weerwi-app
@@ -9,13 +15,11 @@ services:
     envVars:
       - key: WEERWI_ENV
         value: production
-      - key: WEERWI_DB_PATH
-        value: /data/weerwi.db
+      - key: DATABASE_URL
+        fromDatabase:
+          name: weerwi-db
+          property: connectionString
       - key: WEERWI_JWT_SECRET
         generateValue: true
       - key: WEERWI_CORS_ORIGINS
         value: https://weerwi.app,https://www.weerwi.app,https://weerwi-app.onrender.com
-    disk:
-      name: weerwi-data
-      mountPath: /data
-      sizeGB: 1

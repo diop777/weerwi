@@ -7,3 +7,5 @@ certifi
 tzdata
 fpdf2
 pytest
+psycopg2-binary
+sentry-sdk[fastapi]

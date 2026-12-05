@@ -237,3 +237,48 @@ def test_prayer_shift_notification_and_colorful_pdf_worldwide():
     assert r_nf.status_code == 200
     cats = [a["category"] for a in r_nf.json()["alerts"]]
     assert "prayer_times_change" in cats
+
+
+def test_v8_detailed_health_config_ads_cache_and_telemetry():
+    # Santé détaillée (moteur DB SQLite/PostgreSQL, version 8.0.0)
+    rh = client.get("/health/detailed")
+    assert rh.status_code == 200
+    body = rh.json()
+    assert body["version"] == "8.0.0"
+    assert body["database"]["engine"] in ("sqlite", "postgresql")
+
+    # Configuration dynamique des tuiles & cadence publicitaire
+    rc = client.get("/config/client")
+    assert rc.status_code == 200
+    cfg = rc.json()
+    assert "{z}" in cfg["tiles"]["plan"]
+    assert "{z}" in cfg["tiles"]["satellite"]
+    assert cfg["ads"]["search_interstitial_cooldown_sec"] >= 30
+
+    # app-ads.txt (obligatoire Google AdMob)
+    ra = client.get("/app-ads.txt")
+    assert ra.status_code == 200
+    assert "app-ads.txt" in ra.text or "google.com" in ra.text
+
+    # Politique de confidentialité mentionne AdMob + UMP RGPD + suppression de compte
+    rp = client.get("/privacy?lang=fr")
+    assert "AdMob" in rp.text and "UMP" in rp.text
+
+    # Cache persistant DB kv_cache
+    db.cache_set("pytest_sample_key", {"hello": "world", "n": 42}, ttl_seconds=300)
+    got = db.cache_get("pytest_sample_key")
+    assert got == {"hello": "world", "n": 42}
+
+    # Télémétrie crashs open-source (/telemetry/error)
+    rt = client.post("/telemetry/error", json={
+        "platform": "android",
+        "app_version": "8.0.0",
+        "error_type": "NetworkTimeout",
+        "message": "Simulated timeout test",
+        "stack_trace": "line 1\nline 2",
+        "context": {"screen": "tonight"},
+    })
+    assert rt.status_code == 200
+    assert rt.json()["recorded"] is True
+    errs = db.list_client_errors(limit=5)
+    assert any(e["error_type"] == "NetworkTimeout" for e in errs)
