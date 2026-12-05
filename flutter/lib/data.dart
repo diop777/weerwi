@@ -624,6 +624,37 @@ class Api {
     }).toString();
   }
 
+  static String prayersPdfUrl(
+    City c,
+    DateTime d, {
+    String lang = 'fr',
+    String prayerMethod = 'auto',
+  }) {
+    return buildUri('/prayers/pdf', {
+      'city': c.name,
+      'country': localizedCountryName(c.countryCode, c.country, lang),
+      'country_code': c.countryCode,
+      'lat': '${c.lat}',
+      'lon': '${c.lon}',
+      'utc_offset': '${c.tz}',
+      'date': isoDate(d),
+      'prayer_method': prayerMethod,
+      'lang': lang,
+    }).toString();
+  }
+
+  static Future<List<int>> downloadPrayersPdfBytes(
+    City c,
+    DateTime d, {
+    String lang = 'fr',
+    String prayerMethod = 'auto',
+  }) async {
+    final uri = Uri.parse(prayersPdfUrl(c, d, lang: lang, prayerMethod: prayerMethod));
+    final r = await http.get(uri).timeout(const Duration(seconds: 25));
+    if (r.statusCode != 200) throw Exception('HTTP ${r.statusCode}');
+    return r.bodyBytes;
+  }
+
   static Future<Map<String, dynamic>> loginAccount({
     required String contact,
     required String password,

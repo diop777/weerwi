@@ -15,10 +15,13 @@ external JSPromise<JSBoolean>? _jsRequestPermission();
 @JS('weerwiCompass.locateBrowser')
 external JSPromise<JSString>? _jsLocateBrowser();
 
+@JS('weerwiCompass.downloadUrl')
+external void _jsDownloadUrl(JSString url, JSString filename);
+
 @JS('weerwiCompass.stop')
 external void _jsStop();
 
-/// Pont matériel Web vers deviceorientationabsolute / deviceorientation / AbsoluteOrientationSensor & Geolocation.
+/// Pont matériel Web vers deviceorientationabsolute / deviceorientation / AbsoluteOrientationSensor, Geolocation & PDF Download.
 class QiblaWebSensor {
   static bool isSecureContext() {
     try {
@@ -73,6 +76,12 @@ class QiblaWebSensor {
     } catch (_) {
       return null;
     }
+  }
+
+  static void downloadUrl(String url, String filename) {
+    try {
+      _jsDownloadUrl(url.toJS, filename.toJS);
+    } catch (_) {}
   }
 
   static void stop() {

@@ -189,10 +189,23 @@
               { enableHighAccuracy: true, timeout: 7000, maximumAge: 15000 }
             );
           });
+        },
+        downloadUrl: function(url, filename) {
+          try {
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename || 'WeerWi_Prieres.pdf';
+            a.rel = 'noopener';
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+          } catch (_) {
+            window.open(url, '_blank');
+          }
         }
       };
     })();
   </script>
-  <script src="flutter_bootstrap.js?v=7.1" async></script>
+  <script src="flutter_bootstrap.js?v=7.2" async></script>
 </body>
 </html>

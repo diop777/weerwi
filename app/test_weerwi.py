@@ -210,3 +210,30 @@ def test_jwt_security_headers_and_prayer_methods():
     )
     assert r_valid.status_code == 200
     assert r_valid.json()["deleted"] is True
+
+
+def test_prayer_shift_notification_and_colorful_pdf_worldwide():
+    # 1. PDF binaire coloré valide pour plusieurs pays/langues (Sénégal FR, USA EN, Japon JA)
+    for params in [
+        {"lat": 14.6937, "lon": -17.4441, "city": "Dakar", "country": "Sénégal", "country_code": "SN", "lang": "fr", "utc_offset": 0},
+        {"lat": 40.7128, "lon": -74.0060, "city": "New York", "country": "United States", "country_code": "US", "lang": "en", "utc_offset": -5},
+        {"lat": 35.6762, "lon": 139.6503, "city": "Tokyo", "country": "Japan", "country_code": "JP", "lang": "ja", "utc_offset": 9},
+    ]:
+        r_pdf = client.get("/prayers/pdf", params=params)
+        assert r_pdf.status_code == 200
+        assert r_pdf.headers.get("content-type") == "application/pdf"
+        assert r_pdf.content.startswith(b"%PDF-")
+        assert len(r_pdf.content) > 2500
+
+    # 2. Détection de changement d'horaires de prière dans /moon et /notifications/feed (multi-pays)
+    r_m = client.post("/moon", json={
+        "latitude": 14.6937, "longitude": -17.4441, "date": "2026-12-05",
+        "utc_offset": 0, "lang": "fr", "country_code": "SN",
+    })
+    assert r_m.status_code == 200
+    assert r_m.json()["prayer_shift"]["changed"] is True
+
+    r_nf = client.get("/notifications/feed?country_code=US&city=New+York&lat=40.7128&lon=-74.0060&utc_offset=-5&lang=en")
+    assert r_nf.status_code == 200
+    cats = [a["category"] for a in r_nf.json()["alerts"]]
+    assert "prayer_times_change" in cats

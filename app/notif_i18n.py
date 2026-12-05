@@ -848,6 +848,68 @@ def localize_regions_rule(res: dict, lang: str) -> dict:
     """Traduit la Règle d'Or astronomique régionale dans les 11 langues additionnelles."""
     if lang in ("fr", "en") or lang not in _DIAG_T:
         return res
+
+
+_PRAYER_SHIFT_I18N: dict[str, tuple[str, str]] = {
+    "fr": (
+        "🕌 Horaires de prière modifiés • {flag} {city}",
+        "Les heures de prière ont changé à {city} ({changes}). Entrez dans l'application pour voir les nouveaux horaires et télécharger votre PDF.",
+    ),
+    "en": (
+        "🕌 Prayer Times Updated • {flag} {city}",
+        "Prayer times have shifted in {city} ({changes}). Open WeerWi for full details and download your colorful PDF schedule.",
+    ),
+    "ar": (
+        "🕌 تحديث مواقيت الصلاة • {flag} {city}",
+        "تغيرت مواقيت الصلاة في {city} ({changes}). افتح تطبيق WeerWi لعرض التفاصيل الكاملة وتحميل جدول الصلاة PDF.",
+    ),
+    "es": (
+        "🕌 Horarios de oración actualizados • {flag} {city}",
+        "Los horarios de oración han cambiado en {city} ({changes}). Entra en WeerWi para ver los detalles y descargar tu PDF.",
+    ),
+    "pt": (
+        "🕌 Horários de oração atualizados • {flag} {city}",
+        "Os horários de oração mudaram em {city} ({changes}). Abra o WeerWi para ver os detalhes e baixar seu PDF colorido.",
+    ),
+    "de": (
+        "🕌 Gebetszeiten geändert • {flag} {city}",
+        "Die Gebetszeiten in {city} haben sich geändert ({changes}). Öffnen Sie WeerWi für Details und den PDF-Download.",
+    ),
+    "it": (
+        "🕌 Orari di preghiera aggiornati • {flag} {city}",
+        "Gli orari di preghiera sono cambiati a {city} ({changes}). Apri WeerWi per i dettagli e scarica il PDF colorato.",
+    ),
+    "tr": (
+        "🕌 Namaz Vakitleri Değişti • {flag} {city}",
+        "{city} için namaz vakitleri güncellendi ({changes}). Detaylar ve renkli PDF takvim için WeerWi’yi açın.",
+    ),
+    "id": (
+        "🕌 Jadwal Salat Berubah • {flag} {city}",
+        "Waktu salat telah berubah di {city} ({changes}). Buka WeerWi untuk detail lengkap dan unduh jadwal PDF berwarna.",
+    ),
+    "ru": (
+        "🕌 Время намаза изменилось • {flag} {city}",
+        "Время молитв в {city} обновилось ({changes}). Откройте WeerWi для подробностей и скачайте цветной PDF.",
+    ),
+    "zh": (
+        "🕌 礼拜时间已更新 • {flag} {city}",
+        "{city} 的礼拜时间已发生变化（{changes}）。打开 WeerWi 查看详情并下载彩色 PDF 时刻表。",
+    ),
+    "ja": (
+        "🕌 礼拝時刻が変更されました • {flag} {city}",
+        "{city} の礼拝時刻が変化しました（{changes}）。WeerWiを開いて詳細の確認とPDFダウンロードを行ってください。",
+    ),
+    "ko": (
+        "🕌 예배 시간이 변경되었습니다 • {flag} {city}",
+        "{city}의 예배 시간이 변경되었습니다({changes}). WeerWi에서 자세히 확인하고 컬러 PDF를 다운로드하세요.",
+    ),
+}
+
+
+def prayer_shift_notification(lang: str, flag: str, city: str, changes: str) -> tuple[str, str]:
+    l = (lang or "fr").lower()[:2]
+    tpl_t, tpl_b = _PRAYER_SHIFT_I18N.get(l, _PRAYER_SHIFT_I18N["en"])
+    return tpl_t.format(flag=flag, city=city), tpl_b.format(city=city, changes=changes)
     t = _DIAG_T[lang]
     sen = res.get("sentinel") or {}
     counts = res.get("counts") or {}
@@ -873,3 +935,65 @@ def localize_regions_rule(res: dict, lang: str) -> dict:
             nv=counts.get("not_visible", 0),
         )
     return res
+
+
+_PRAYER_SHIFT_I18N: dict[str, tuple[str, str]] = {
+    "fr": (
+        "🕌 Horaires de prière modifiés • {flag} {city}",
+        "Les heures de prière ont changé à {city} ({changes}). Entrez dans l'application pour voir les nouveaux horaires et télécharger votre PDF.",
+    ),
+    "en": (
+        "🕌 Prayer Times Updated • {flag} {city}",
+        "Prayer times have shifted in {city} ({changes}). Open WeerWi for full details and download your colorful PDF schedule.",
+    ),
+    "ar": (
+        "🕌 تحديث مواقيت الصلاة • {flag} {city}",
+        "تغيرت مواقيت الصلاة في {city} ({changes}). افتح تطبيق WeerWi لعرض التفاصيل الكاملة وتحميل جدول الصلاة PDF.",
+    ),
+    "es": (
+        "🕌 Horarios de oración actualizados • {flag} {city}",
+        "Los horarios de oración han cambiado en {city} ({changes}). Entra en WeerWi para ver los detalles y descargar tu PDF.",
+    ),
+    "pt": (
+        "🕌 Horários de oração atualizados • {flag} {city}",
+        "Os horários de oração mudaram em {city} ({changes}). Abra o WeerWi para ver os detalhes e baixar seu PDF colorido.",
+    ),
+    "de": (
+        "🕌 Gebetszeiten geändert • {flag} {city}",
+        "Die Gebetszeiten in {city} haben sich geändert ({changes}). Öffnen Sie WeerWi für Details und den PDF-Download.",
+    ),
+    "it": (
+        "🕌 Orari di preghiera aggiornati • {flag} {city}",
+        "Gli orari di preghiera sono cambiati a {city} ({changes}). Apri WeerWi per i dettagli e scarica il PDF colorato.",
+    ),
+    "tr": (
+        "🕌 Namaz Vakitleri Değişti • {flag} {city}",
+        "{city} için namaz vakitleri güncellendi ({changes}). Detaylar ve renkli PDF takvim için WeerWi’yi açın.",
+    ),
+    "id": (
+        "🕌 Jadwal Salat Berubah • {flag} {city}",
+        "Waktu salat telah berubah di {city} ({changes}). Buka WeerWi untuk detail lengkap dan unduh jadwal PDF berwarna.",
+    ),
+    "ru": (
+        "🕌 Время намаза изменилось • {flag} {city}",
+        "Время молитв в {city} обновилось ({changes}). Откройте WeerWi для подробностей и скачайте цветной PDF.",
+    ),
+    "zh": (
+        "🕌 礼拜时间已更新 • {flag} {city}",
+        "{city} 的礼拜时间已发生变化（{changes}）。打开 WeerWi 查看详情并下载彩色 PDF 时刻表。",
+    ),
+    "ja": (
+        "🕌 礼拝時刻が変更されました • {flag} {city}",
+        "{city} の礼拝時刻が変化しました（{changes}）。WeerWiを開いて詳細の確認とPDFダウンロードを行ってください。",
+    ),
+    "ko": (
+        "🕌 예배 시간이 변경되었습니다 • {flag} {city}",
+        "{city}의 예배 시간이 변경되었습니다({changes}). WeerWi에서 자세히 확인하고 컬러 PDF를 다운로드하세요.",
+    ),
+}
+
+
+def prayer_shift_notification(lang: str, flag: str, city: str, changes: str) -> tuple[str, str]:
+    l = (lang or "fr").lower()[:2]
+    tpl_t, tpl_b = _PRAYER_SHIFT_I18N.get(l, _PRAYER_SHIFT_I18N["en"])
+    return tpl_t.format(flag=flag, city=city), tpl_b.format(city=city, changes=changes)

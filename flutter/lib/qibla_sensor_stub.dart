@@ -5,5 +5,6 @@ class QiblaWebSensor {
   static void start(void Function(double headingDeg) onHeading) {}
   static Future<bool> requestPermission() async => true;
   static Future<(double, double)?> locateBrowser() async => null;
+  static void downloadUrl(String url, String filename) {}
   static void stop() {}
 }

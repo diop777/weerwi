@@ -5,4 +5,5 @@ httpx
 pydantic
 certifi
 tzdata
+fpdf2
 pytest

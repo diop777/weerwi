@@ -246,6 +246,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   String? _selectedQiblaPoiName;
   String _prayerMethod = 'auto';
   int _prayerLeadMin = 0;
+  bool _downloadingPrayerPdf = false;
   Map<String, bool> _prayerAlarms = {
     'fajr': true,
     'dhuhr': false,
@@ -6103,9 +6104,55 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     );
   }
 
+  Future<void> _downloadPrayersPdf() async {
+    if (_downloadingPrayerPdf) return;
+    setState(() => _downloadingPrayerPdf = true);
+    try {
+      final safeCity = _city.name.replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_');
+      final filename = 'WeerWi_Prieres_${safeCity}_${_date.year}-${_date.month.toString().padLeft(2, '0')}.pdf';
+      if (kIsWeb) {
+        final url = Api.prayersPdfUrl(_city, _date, lang: _lang, prayerMethod: _prayerMethod);
+        QiblaWebSensor.downloadUrl(url, filename);
+      } else {
+        final bytes = await Api.downloadPrayersPdfBytes(_city, _date, lang: _lang, prayerMethod: _prayerMethod);
+        await Share.shareXFiles(
+          [XFile.fromData(Uint8List.fromList(bytes), mimeType: 'application/pdf', name: filename)],
+          subject: filename,
+        );
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: const Color(0xFF0E5A3B),
+            content: Text(
+              _tr(
+                '📄 PDF coloré des horaires de prière téléchargé (${_city.name}) !',
+                '📄 Colorful Prayer Times PDF downloaded (${_city.name})!',
+              ),
+              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800),
+            ),
+            duration: const Duration(seconds: 3),
+          ),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: kRed,
+            content: Text(_tr('Impossible de télécharger le PDF.', 'Unable to download PDF.')),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _downloadingPrayerPdf = false);
+    }
+  }
+
   Widget _buildPrayerTimesAndQiblaCard(Map<String, dynamic> d) {
     final p = (d['prayers'] as Map<String, dynamic>?) ?? {};
     final q = (d['qibla'] as Map<String, dynamic>?) ?? {};
+    final pShift = (d['prayer_shift'] as Map<String, dynamic>?) ?? {};
     final qDeg = toD(q['bearing_deg']);
     final qKm = q['distance_km'];
 
@@ -6133,31 +6180,52 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                   color: kGreen,
                 ),
               ),
-              InkWell(
-                borderRadius: BorderRadius.circular(18),
-                onTap: () => setState(() => _modal = _PhoneModal.prayerSettings),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: kGreen.withOpacity(0.15),
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: kGreen.withOpacity(0.55)),
+              // Petite icône discrète de téléchargement du PDF coloré des horaires de prière
+              Tooltip(
+                message: _tr('Télécharger le PDF des horaires de prière', 'Download Prayer Times PDF'),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(18),
+                  onTap: _downloadingPrayerPdf ? null : _downloadPrayersPdf,
+                  child: Container(
+                    width: 28,
+                    height: 28,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: kCyan.withOpacity(0.14),
+                      shape: BoxShape.circle,
+                      border: Border.all(color: kCyan.withOpacity(0.55)),
+                    ),
+                    child: _downloadingPrayerPdf
+                        ? const SizedBox(
+                            width: 12,
+                            height: 12,
+                            child: CircularProgressIndicator(strokeWidth: 1.8, color: kCyan),
+                          )
+                        : const Icon(Icons.download_rounded, size: 15, color: kCyan),
                   ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.notifications_active_rounded, size: 13, color: kGreen),
-                      const SizedBox(width: 3),
-                      Text(
-                        _tr('Rappels', 'Alarms'),
-                        style: const TextStyle(color: kGreen, fontSize: 10.5, fontWeight: FontWeight.w900),
-                      ),
-                    ],
+                ),
+              ),
+              const SizedBox(width: 5),
+              Tooltip(
+                message: _tr('Rappels Prières & Méthode', 'Prayer Alarms & Method'),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(18),
+                  onTap: () => setState(() => _modal = _PhoneModal.prayerSettings),
+                  child: Container(
+                    width: 28,
+                    height: 28,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: kGreen.withOpacity(0.15),
+                      shape: BoxShape.circle,
+                      border: Border.all(color: kGreen.withOpacity(0.55)),
+                    ),
+                    child: const Icon(Icons.notifications_active_rounded, size: 14, color: kGreen),
                   ),
                 ),
               ),
               if (qDeg != null) ...[
-                const SizedBox(width: 6),
+                const SizedBox(width: 5),
                 InkWell(
                   borderRadius: BorderRadius.circular(20),
                   onTap: () {
@@ -6167,7 +6235,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                     setState(() => _modal = _PhoneModal.qiblaFinder);
                   },
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5.5),
                     decoration: BoxDecoration(
                       gradient: const LinearGradient(colors: [kGoldDeep, kGold]),
                       borderRadius: BorderRadius.circular(20),
@@ -6177,7 +6245,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text('🕋', style: TextStyle(fontSize: 13)),
-                        SizedBox(width: 5),
+                        SizedBox(width: 4),
                         Text(
                           'Qibla',
                           style: TextStyle(color: kInk, fontSize: 11.5, fontWeight: FontWeight.w900),
@@ -6196,6 +6264,15 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             Text(
               '${_tr('Méthode', 'Method')} : ${translateUi(_lang, p['method_label'] as String, p['method_label'] as String)}',
               style: const TextStyle(color: Colors.white54, fontSize: 10, fontWeight: FontWeight.w600),
+            ),
+          ],
+          if (pShift['changed'] == true && (pShift['changes_text'] as String?)?.isNotEmpty == true) ...[
+            const SizedBox(height: 3),
+            Text(
+              '↻ ${_tr('Horaires mis à jour', 'Updated times')} : ${pShift['changes_text']}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: kCyan.withOpacity(0.88), fontSize: 9.8, fontWeight: FontWeight.w700),
             ),
           ],
           const SizedBox(height: 10),

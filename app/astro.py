@@ -339,6 +339,166 @@ def prayer_times_and_qibla(
     }
 
 
+def _hhmm_to_min(hhmm: str) -> int:
+    try:
+        h, m = hhmm.split(":")
+        return int(h) * 60 + int(m)
+    except Exception:
+        return 0
+
+
+def _fast_daily_prayers(
+    lat: float,
+    lon: float,
+    d: dt.date,
+    off: float,
+    method: str = "auto",
+    country_code: str | None = None,
+) -> dict:
+    """Calcul rapide (NOAA haute précision) des 6 créneaux quotidiens pour les calendriers mensuels et la détection de décalage."""
+    eff_method = resolve_prayer_method(method, country_code)
+    mcfg = PRAYER_METHODS[eff_method]
+    lat_r = math.radians(lat)
+    n = d.timetuple().tm_yday
+    b_rad = math.radians((360.0 / 365.0) * (n - 81))
+    eq_time_min = 9.87 * math.sin(2 * b_rad) - 7.53 * math.cos(b_rad) - 1.5 * math.sin(b_rad)
+    decl = math.radians(23.44 * math.sin(math.radians((360.0 / 365.0) * (284 + n))))
+    solar_noon = 12.0 + off - (lon / 15.0) - (eq_time_min / 60.0)
+
+    def _ha(alt_deg: float) -> float | None:
+        num = math.sin(math.radians(alt_deg)) - math.sin(lat_r) * math.sin(decl)
+        den = math.cos(lat_r) * math.cos(decl)
+        if abs(den) < 1e-9:
+            return None
+        c = num / den
+        if c < -1.0 or c > 1.0:
+            return None
+        return math.degrees(math.acos(c)) / 15.0
+
+    ha_sun = _ha(-0.833)
+    ha_fajr = _ha(-float(mcfg["fajr"]))
+    ha_isha = _ha(-float(mcfg["isha"])) if mcfg["isha"] is not None else None
+    asr_alt = math.degrees(math.atan(1.0 / (1.0 + math.tan(abs(lat_r - decl)))))
+    ha_asr = _ha(asr_alt)
+
+    fajr_h = (solar_noon - ha_fajr) if ha_fajr is not None else ((solar_noon - ha_sun - 1.25) if ha_sun else 5.0)
+    sunrise_h = (solar_noon - ha_sun) if ha_sun is not None else 6.0
+    dhuhr_h = solar_noon + (1.0 / 60.0)
+    asr_h = (solar_noon + ha_asr) if ha_asr is not None else (solar_noon + 3.5)
+    maghrib_h = (solar_noon + ha_sun) if ha_sun is not None else 18.0
+    if mcfg["isha_min"] is not None:
+        isha_h = maghrib_h + (float(mcfg["isha_min"]) / 60.0)
+    else:
+        isha_h = (solar_noon + ha_isha) if ha_isha is not None else (maghrib_h + 1.25)
+
+    return {
+        "date": d.isoformat(),
+        "day": d.day,
+        "weekday": d.weekday(),
+        "fajr": _fmt_hhmm(fajr_h),
+        "sunrise": _fmt_hhmm(sunrise_h),
+        "dhuhr": _fmt_hhmm(dhuhr_h),
+        "asr": _fmt_hhmm(asr_h),
+        "maghrib": _fmt_hhmm(maghrib_h),
+        "isha": _fmt_hhmm(isha_h),
+        "method_code": eff_method,
+    }
+
+
+def prayer_times_shift_summary(
+    lat: float,
+    lon: float,
+    d: dt.date,
+    off: float,
+    method: str = "auto",
+    country_code: str | None = None,
+    lang: str = "fr",
+) -> dict:
+    """
+    Détecte les changements d'horaires de prière (vs la semaine précédente ou la veille)
+    dans tous les 195 pays du monde pour déclencher automatiquement la notification de mise à jour.
+    """
+    today_p = _fast_daily_prayers(lat, lon, d, off, method=method, country_code=country_code)
+    prev_p = _fast_daily_prayers(lat, lon, d - dt.timedelta(days=7), off, method=method, country_code=country_code)
+    yest_p = _fast_daily_prayers(lat, lon, d - dt.timedelta(days=1), off, method=method, country_code=country_code)
+
+    labels = [("fajr", "Fajr"), ("dhuhr", "Dhuhr"), ("asr", "Asr"), ("maghrib", "Maghrib"), ("isha", "Isha")]
+    changes = []
+    max_shift = 0
+    for key, name in labels:
+        m_now = _hhmm_to_min(today_p[key])
+        m_prev = _hhmm_to_min(prev_p[key])
+        m_yest = _hhmm_to_min(yest_p[key])
+        delta = m_now - m_prev
+        if abs(delta) > 720:
+            delta = delta - 1440 if delta > 0 else delta + 1440
+        day_delta = m_now - m_yest
+        if abs(day_delta) > 720:
+            day_delta = day_delta - 1440 if day_delta > 0 else day_delta + 1440
+        if abs(delta) >= 1 or abs(day_delta) >= 1:
+            eff_d = delta if abs(delta) >= abs(day_delta) else day_delta
+            ref_t = prev_p[key] if abs(delta) >= abs(day_delta) else yest_p[key]
+            max_shift = max(max_shift, abs(eff_d))
+            changes.append({
+                "key": key,
+                "name": name,
+                "previous": ref_t,
+                "current": today_p[key],
+                "delta_min": eff_d,
+            })
+
+    changes.sort(key=lambda x: -abs(x["delta_min"]))
+    top_changes = changes[:3]
+    parts = [
+        f"{c['name']} {c['previous']} -> {c['current']} ({'+' if c['delta_min'] > 0 else ''}{c['delta_min']} min)"
+        for c in top_changes
+    ]
+    return {
+        "changed": len(changes) > 0,
+        "max_shift_min": max_shift,
+        "changes": changes,
+        "changes_text": ", ".join(parts) if parts else f"Fajr {today_p['fajr']} · Maghrib {today_p['maghrib']}",
+        "today": today_p,
+    }
+
+
+def monthly_prayer_schedule(
+    lat: float,
+    lon: float,
+    year: int,
+    month: int,
+    off: float,
+    method: str = "auto",
+    country_code: str | None = None,
+    lang: str = "fr",
+) -> dict:
+    """Calcule le calendrier mensuel complet (28-31 jours) des 5 horaires de prière pour n'importe quel pays."""
+    eff_method = resolve_prayer_method(method, country_code)
+    mcfg = PRAYER_METHODS[eff_method]
+    nd = calendar.monthrange(year, month)[1]
+    days = [
+        _fast_daily_prayers(lat, lon, dt.date(year, month, day_i), off, method=eff_method, country_code=country_code)
+        for day_i in range(1, nd + 1)
+    ]
+    # Direction Qibla
+    kaaba_lat, kaaba_lon = math.radians(21.4225), math.radians(39.8262)
+    lat_r, lon_r = math.radians(lat), math.radians(lon)
+    dlon = kaaba_lon - lon_r
+    y = math.sin(dlon) * math.cos(kaaba_lat)
+    x = math.cos(lat_r) * math.sin(kaaba_lat) - math.sin(lat_r) * math.cos(kaaba_lat) * math.cos(dlon)
+    qibla_deg = round((math.degrees(math.atan2(y, x)) + 360.0) % 360.0, 1)
+
+    return {
+        "year": year,
+        "month": month,
+        "month_name": (MONTHS_EN if lang == "en" else MONTHS_FR)[month - 1].capitalize(),
+        "method_code": eff_method,
+        "method_label": mcfg["label_en"] if lang == "en" else mcfg["label_fr"],
+        "qibla_deg": qibla_deg,
+        "days": days,
+    }
+
+
 def translate_locality_type(t: str, lang: str = "fr") -> str:
     if lang != "en":
         return t

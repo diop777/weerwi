@@ -12,13 +12,14 @@ from typing import Optional
 import httpx
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 import astro
 import db
 import notif_i18n
+import prayer_pdf
 import push_service
 import security
 
@@ -735,6 +736,29 @@ async def notifications_feed(
         })
         alerts.append(notif)
 
+    # 1b. Alerte automatique de changement des horaires de prière (tous les 195 pays, 13 langues)
+    cc_u = (country_code or "SN").upper()
+    p_shift = await asyncio.to_thread(
+        astro.prayer_times_shift_summary, lat, lon, d, off, "auto", cc_u, astro_lang
+    )
+    if p_shift.get("changed"):
+        ps_title, ps_body = notif_i18n.prayer_shift_notification(
+            notif_lang, weather_bundle.get("flag", "🌍"), city, p_shift["changes_text"]
+        )
+        alerts.insert(0, {
+            "id": f"prayer_times_change_{d.isoformat()}",
+            "category": "prayer_times_change",
+            "country_code": cc_u,
+            "lang": notif_lang,
+            "lang_name": lang_name,
+            "rtl": is_rtl,
+            "level": "good",
+            "title": ps_title,
+            "body": ps_body,
+            "changes": p_shift["changes"],
+            "date": d.isoformat(),
+        })
+
     # 2. Rappel d'observation 30 min avant le coucher du Soleil local
     sunset_str = evening_rep.get("sunset") or "18:30"
     az = evening_rep.get("moon_azimuth_deg")
@@ -823,6 +847,7 @@ async def notifications_feed(
         "total_countries_monitored": world_results[0]["total_countries_scanned"] if world_results else 195,
         "continents_count": 5,
         "categories": [
+            "prayer_times_change",
             "country_weather_warning",
             "country_weather_daily",
             "world_top5_hilal",
@@ -1477,7 +1502,70 @@ async def moon(req: MoonRequest):
             rep["observation_tip"] += " ⚠️ Warning: overcast sky forecast, actual sighting will be difficult."
         else:
             rep["observation_tip"] += " ⚠️ Attention : le ciel prévu est couvert, l'observation réelle sera difficile."
+    p_shift = await asyncio.to_thread(
+        astro.prayer_times_shift_summary,
+        req.latitude,
+        req.longitude,
+        d,
+        off,
+        req.prayer_method or "auto",
+        req.country_code,
+        resolved_lang,
+    )
+    rep["prayer_shift"] = p_shift
     return rep
+
+
+@app.get("/prayers/pdf")
+async def prayers_pdf(
+    lat: float = Query(..., ge=-90, le=90),
+    lon: float = Query(..., ge=-180, le=180),
+    city: str = Query("Dakar"),
+    country: str = Query("Sénégal"),
+    country_code: Optional[str] = Query(None),
+    utc_offset: Optional[float] = Query(None),
+    date: Optional[str] = Query(None),
+    prayer_method: str = Query("auto"),
+    lang: str = Query("fr"),
+):
+    """
+    Génère et télécharge un PDF coloré (1 page A4) contenant les horaires de prière du jour
+    (Fajr en tête avec sa carte colorée, Lever, Dhuhr, Asr, Maghrib, Isha) + le calendrier complet du mois
+    et l'évolution des horaires pour tous les 195 pays du monde.
+    """
+    d = _parse_date(date)
+    off = _offset(utc_offset, lon)
+    lcode = (lang or "fr").lower()[:2]
+    astro_lang = "fr" if lcode == "fr" else "en"
+    sched = await asyncio.to_thread(
+        astro.monthly_prayer_schedule,
+        lat,
+        lon,
+        d.year,
+        d.month,
+        off,
+        prayer_method,
+        country_code,
+        astro_lang,
+    )
+    pdf_bytes = await asyncio.to_thread(
+        prayer_pdf.generate_prayer_schedule_pdf,
+        city=city,
+        country=country,
+        schedule=sched,
+        today_date=d,
+        lang=lcode,
+    )
+    safe_city = "".join(ch if ch.isalnum() else "_" for ch in city)[:32].strip("_") or "WeerWi"
+    filename = f"WeerWi_Prieres_{safe_city}_{d.year}-{d.month:02d}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "X-WeerWi-PDF-Days": str(len(sched.get("days") or [])),
+        },
+    )
 
 
 @app.get("/month")
