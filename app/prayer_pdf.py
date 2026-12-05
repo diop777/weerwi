@@ -200,25 +200,20 @@ def generate_prayer_schedule_pdf(
     pdf.set_xy(12, 39.5)
     pdf.cell(186, 5, S(f"{tx['today']} ({today_date.strftime('%d/%m/%Y')})"), align="L")
 
-    iq = today_row.get("iqamah") or {}
-    mosque_lbl = {
-        "fr": "Mosquee", "en": "Mosque", "es": "Mezquita", "pt": "Mesquita",
-        "de": "Moschee", "it": "Moschea", "tr": "Cami", "id": "Masjid",
-    }.get(lcode, "Mosque")
     cards = [
-        ("Fajr", today_row.get("fajr", "--:--"), iq.get("fajr"), (30, 58, 138)),
-        (tx["sunrise"], today_row.get("sunrise", "--:--"), None, (217, 119, 6)),
-        ("Dhuhr", today_row.get("dhuhr", "--:--"), iq.get("dhuhr"), (2, 132, 199)),
-        ("Asr", today_row.get("asr", "--:--"), iq.get("asr"), (13, 148, 136)),
-        ("Maghrib", today_row.get("maghrib", "--:--"), iq.get("maghrib"), (180, 83, 9)),
-        ("Isha", today_row.get("isha", "--:--"), iq.get("isha"), (76, 29, 149)),
+        ("Fajr", today_row.get("fajr", "--:--"), (30, 58, 138)),
+        (tx["sunrise"], today_row.get("sunrise", "--:--"), (217, 119, 6)),
+        ("Dhuhr", today_row.get("dhuhr", "--:--"), (2, 132, 199)),
+        ("Asr", today_row.get("asr", "--:--"), (13, 148, 136)),
+        ("Maghrib", today_row.get("maghrib", "--:--"), (180, 83, 9)),
+        ("Isha", today_row.get("isha", "--:--"), (76, 29, 149)),
     ]
     card_w = 29.5
     gap = 1.8
     start_x = 12.0
-    card_y = 45.0
-    card_h = 20.5
-    for idx, (label, val, iq_val, rgb) in enumerate(cards):
+    card_y = 45.5
+    card_h = 19.0
+    for idx, (label, val, rgb) in enumerate(cards):
         cx = start_x + idx * (card_w + gap)
         pdf.set_fill_color(*rgb)
         pdf.rect(cx, card_y, card_w, card_h, style="F")
@@ -226,18 +221,13 @@ def generate_prayer_schedule_pdf(
         pdf.set_fill_color(255, 213, 107)
         pdf.rect(cx, card_y, card_w, 1.3, style="F")
         pdf.set_text_color(230, 240, 255)
-        pdf.set_font(fname, "B", 8.3)
-        pdf.set_xy(cx, card_y + 2.2)
-        pdf.cell(card_w, 4.0, S(label), align="C")
+        pdf.set_font(fname, "B", 8.5)
+        pdf.set_xy(cx, card_y + 2.8)
+        pdf.cell(card_w, 4.5, S(label), align="C")
         pdf.set_text_color(255, 255, 255)
-        pdf.set_font(fname, "B", 12.5)
-        pdf.set_xy(cx, card_y + 7.2)
-        pdf.cell(card_w, 6.2, S(val), align="C")
-        if iq_val:
-            pdf.set_text_color(255, 235, 165)
-            pdf.set_font(fname, "B", 6.8)
-            pdf.set_xy(cx, card_y + 14.5)
-            pdf.cell(card_w, 4.0, S(f"{mosque_lbl} {iq_val}"), align="C")
+        pdf.set_font(fname, "B", 13)
+        pdf.set_xy(cx, card_y + 9.0)
+        pdf.cell(card_w, 7, S(val), align="C")
 
     # 3. Encadré vert émeraude : Évolution des heures de prière durant le mois
     f1 = days[0]["fajr"] if days else "--:--"
