@@ -338,6 +338,13 @@ const Map<String, Map<String, String>> _kDict = {
   'At exact time': {'ar': 'في الوقت تماماً', 'es': 'A la hora exacta', 'pt': 'Na hora exata', 'de': 'Zur genauen Zeit', 'it': 'All’ora esatta', 'tr': 'Tam vaktinde', 'id': 'Tepat waktu', 'ru': 'Точно вовремя', 'zh': '准时提醒', 'ja': '定刻に通知', 'ko': '정시에 알림'},
   '10 min before': {'ar': 'قبل 10 دقائق', 'es': '10 min antes', 'pt': '10 min antes', 'de': '10 Min. vorher', 'it': '10 min prima', 'tr': '10 dk önce', 'id': '10 menit sebelumnya', 'ru': 'За 10 мин', 'zh': '提前10分钟', 'ja': '10分前に通知', 'ko': '10분 전 알림'},
   'Alarms': {'ar': 'تنبيهات', 'es': 'Alertas', 'pt': 'Alertas', 'de': 'Wecker', 'it': 'Avvisi', 'tr': 'Hatırlat', 'id': 'Alarm', 'ru': 'Оповещ.', 'zh': '提醒', 'ja': '通知', 'ko': '알림'},
+  'Method': {'ar': 'الطريقة', 'es': 'Método', 'pt': 'Método', 'de': 'Methode', 'it': 'Metodo', 'tr': 'Yöntem', 'id': 'Metode', 'ru': 'Метод', 'zh': '计算方式', 'ja': '計算方式', 'ko': '계산 방식'},
+  'Muslim World League (MWL)': {'ar': 'رابطة العالم الإسلامي (MWL)', 'es': 'Liga Mundial Islámica (MWL)', 'pt': 'Liga Islâmica Mundial (MWL)', 'de': 'Islamische Weltliga (MWL)', 'it': 'Lega Musulmana Mondiale (MWL)', 'tr': 'Dünya İslam Birliği (MWL)', 'id': 'Liga Muslim Dunia (MWL)', 'ru': 'Всемирная исламская лига (MWL)', 'zh': '世界伊斯兰联盟 (MWL)', 'ja': '世界イスラム連盟 (MWL)', 'ko': '세계이슬람연맹 (MWL)'},
+  'Umm al-Qura (Makkah)': {'ar': 'أم القرى (مكة المكرمة)', 'es': 'Umm al-Qura (La Meca)', 'pt': 'Umm al-Qura (Meca)', 'de': 'Umm al-Qura (Mekka)', 'it': 'Umm al-Qura (La Mecca)', 'tr': 'Ümmül Kura (Mekke)', 'id': 'Ummul Qura (Makkah)', 'ru': 'Умм аль-Кура (Мекка)', 'zh': '乌姆古拉（麦加）', 'ja': 'ウンム・アル・クラー（メッカ）', 'ko': '움 알 쿠라(메카)'},
+  'ISNA (North America)': {'ar': 'إسنا (أمريكا الشمالية)', 'es': 'ISNA (Norteamérica)', 'pt': 'ISNA (América do Norte)', 'de': 'ISNA (Nordamerika)', 'it': 'ISNA (Nord America)', 'tr': 'ISNA (Kuzey Amerika)', 'id': 'ISNA (Amerika Utara)', 'ru': 'ISNA (Северная Америка)', 'zh': 'ISNA（北美）', 'ja': 'ISNA（北米）', 'ko': 'ISNA(북미)'},
+  'Egyptian Authority': {'ar': 'الهيئة المصرية العامة للمساحة', 'es': 'Autoridad Egipcia', 'pt': 'Autoridade Egípcia', 'de': 'Ägyptische Behörde', 'it': 'Autorità Egiziana', 'tr': 'Mısır Genel Kurumu', 'id': 'Otoritas Mesir', 'ru': 'Египетское управление', 'zh': '埃及测量总局', 'ja': 'エジプト測量庁', 'ko': '이집트 측량청'},
+  'Univ. of Karachi': {'ar': 'جامعة كراتشي', 'es': 'Univ. de Karachi', 'pt': 'Univ. de Karachi', 'de': 'Univ. Karatschi', 'it': 'Univ. di Karachi', 'tr': 'Karaçi Üniversitesi', 'id': 'Univ. Karachi', 'ru': 'Университет Карачи', 'zh': '卡拉奇大学', 'ja': 'カラチ大学', 'ko': '카라치 대학교'},
+  '100% self-contained (NASA JPL DE421) — works on every phone even without a compass chip.': {'ar': 'يعمل ذاتياً 100% (NASA JPL DE421) على جميع الهواتف حتى بدون مستشعر بوصلة.', 'es': '100% autónomo (NASA JPL DE421) — funciona en cualquier teléfono sin brújula.', 'pt': '100% autônomo (NASA JPL DE421) — funciona em qualquer celular mesmo sem bússola.', 'de': '100 % eigenständig (NASA JPL DE421) — funktioniert auf jedem Handy ohne Kompass.', 'it': '100% autonomo (NASA JPL DE421) — funziona su ogni telefono anche senza bussola.', 'tr': '%100 bağımsız (NASA JPL DE421) — pusula çipi olmayan her telefonda çalışır.', 'id': '100% mandiri (NASA JPL DE421) — bekerja di semua ponsel tanpa sensor kompas.', 'ru': '100% автономно (NASA JPL DE421) — работает на любом телефоне без компаса.', 'zh': '100% 自主运行（NASA JPL DE421）— 无罗盘芯片的手机同样适用。', 'ja': '100%自律動作（NASA JPL DE421）— コンパス非搭載スマホでも利用可能。', 'ko': '100% 자체 작동(NASA JPL DE421) — 나침반 칩이 없는 휴대폰에서도 작동합니다.'},
   'Your exact street at center — follow the green line straight to the Kaaba (Makkah).': {'ar': 'موقعك الدقيق في المركز — اتبع الخط الأخضر مباشرة نحو الكعبة المشرفة (مكة).', 'es': 'Tu calle en el centro — sigue la línea verde directamente hacia la Kaaba (La Meca).', 'pt': 'Sua rua no centro — siga a linha verde direto para a Caaba (Meca).', 'de': 'Ihre Straße in der Mitte — folgen Sie der grünen Linie direkt zur Kaaba (Mekka).', 'it': 'La tua strada al centro — segui la linea verde direttamente verso la Kaaba (La Mecca).', 'tr': 'Sokağınız merkezde — yeşil çizgiyi doğrudan Kâbe’ye (Mekke) takip edin.', 'id': 'Jalan Anda di tengah — ikuti garis hijau langsung menuju Ka’bah (Makkah).', 'ru': 'Ваша улица в центре — следуйте по зелёной линии прямо к Каабе (Мекка).', 'zh': '您的位置在中心 — 沿绿线直指麦加天房（克尔白）。', 'ja': '現在地が中心です — 緑のラインの方向がメッカ（カアバ）です。', 'ko': '현재 위치가 중앙입니다 — 녹색 선을 따라 메카(카바) 방향을 확인하세요.'},
   'Face the Sun (☀️): the Kaaba is straight ahead!': {'ar': 'استقبل الشمس (☀️): الكعبة أمامك مباشرة!', 'es': 'Mira hacia el Sol (☀️): ¡la Kaaba está justo enfrente!', 'pt': 'Fique de frente para o Sol (☀️): a Caaba está bem à frente!', 'de': 'Schauen Sie zur Sonne (☀️): Die Kaaba ist genau vor Ihnen!', 'it': 'Guarda il Sole (☀️): la Kaaba è esattamente davanti a te!', 'tr': 'Güneşe dönün (☀️): Kâbe tam karşınızda!', 'id': 'Hadap ke Matahari (☀️): Ka’bah tepat di depan Anda!', 'ru': 'Встаньте лицом к Солнцу (☀️): Кааба прямо перед вами!', 'zh': '面向太阳（☀️）：天房就在正前方！', 'ja': '太陽（☀️）を向いてください：カアバは正面です！', 'ko': '태양(☀️)을 바라보세요: 카바가 바로 정면에 있습니다!'},
   'Face the Sun (☀️): the Kaaba is slightly to your right': {'ar': 'استقبل الشمس (☀️): الكعبة على يمينك قليلاً', 'es': 'Mira hacia el Sol (☀️): la Kaaba está ligeramente a tu derecha', 'pt': 'Fique de frente para o Sol (☀️): a Caaba está um pouco à direita', 'de': 'Schauen Sie zur Sonne (☀️): Die Kaaba ist leicht rechts', 'it': 'Guarda il Sole (☀️): la Kaaba è leggermente alla tua destra', 'tr': 'Güneşe dönün (☀️): Kâbe hafif sağınızda', 'id': 'Hadap ke Matahari (☀️): Ka’bah sedikit di kanan Anda', 'ru': 'Встаньте лицом к Солнцу (☀️): Кааба чуть правее', 'zh': '面向太阳（☀️）：天房在您的右前方', 'ja': '太陽（☀️）を向いてください：カアバは少し右斜め前です', 'ko': '태양(☀️)을 바라보세요: 카바는 약간 오른쪽에 있습니다'},
@@ -491,4 +498,61 @@ String translateAstroText(String lang, String text) {
     'CRESCENT NOT VISIBLE TONIGHT': {'ar': 'الهلال غير مرئي الليلة', 'es': 'CRECIENTE NO VISIBLE ESTA NOCHE', 'pt': 'CRESCENTE NÃO VISÍVEL HOJE', 'de': 'MONDSICHEL HEUTE NICHT SICHTBAR', 'it': 'FALCE NON VISIBILE STASERA', 'tr': 'HİLAL BU GECE GÖRÜNMEZ', 'id': 'HILAL TIDAK TERLIHAT MALAM INI', 'ru': 'СЕРП НЕ ВИДЕН СЕГОДНЯ', 'zh': '今晚新月不可见', 'ja': '今夜は新月観測不可', 'ko': '오늘 밤 초승달 관측 불가'},
   };
   return exactMap[text]?[lang] ?? text;
+}
+
+/// Formate le guidage Qibla par repère réel du quartier dans les 13 langues mondiales.
+String translateQiblaPoiGuidance(String lang, String icon, String name, int distM, double deltaDeg) {
+  final l = lang.toLowerCase();
+  if (deltaDeg.abs() <= 20.0) {
+    final map = {
+      'fr': 'Depuis votre position, votre Qibla est en direction de $icon $name (à $distM m)',
+      'en': 'From your position, your Qibla is directly toward $icon $name ($distM m away)',
+      'ar': 'من موقعك الحالي، اتجاه القبلة مباشرة نحو $icon $name (على بُعد $distM م)',
+      'es': 'Desde tu posición, la Qibla está en dirección a $icon $name (a $distM m)',
+      'pt': 'Da sua posição, a Qibla está na direção de $icon $name (a $distM m)',
+      'de': 'Von Ihrem Standort aus zeigt die Qibla Richtung $icon $name ($distM m)',
+      'it': 'Dalla tua posizione, la Qibla è in direzione di $icon $name (a $distM m)',
+      'tr': 'Konumunuzdan Kıble doğrudan $icon $name yönündedir ($distM m)',
+      'id': 'Dari posisi Anda, arah Kiblat lurus menuju $icon $name ($distM m)',
+      'ru': 'От вашего места Кибла направлена к $icon $name ($distM м)',
+      'zh': '从您当前位置出发，麦加朝向正对 $icon $name（距 $distM 米）',
+      'ja': '現在地からのキブラは $icon $name（${distM}m先）の方向です',
+      'ko': '현재 위치에서 키블라는 $icon $name(${distM}m) 방향입니다',
+    };
+    return map[l] ?? map['en']!;
+  }
+  if (deltaDeg > 0) {
+    final map = {
+      'fr': 'Regardez vers $icon $name ($distM m) : votre Qibla est à sa gauche',
+      'en': 'Look toward $icon $name ($distM m): your Qibla is to its left',
+      'ar': 'انظر باتجاه $icon $name ($distM م): القبلة إلى يساره',
+      'es': 'Mira hacia $icon $name ($distM m): la Qibla está a su izquierda',
+      'pt': 'Olhe para $icon $name ($distM m): a Qibla está à esquerda',
+      'de': 'Schauen Sie Richtung $icon $name ($distM m): die Qibla liegt links davon',
+      'it': 'Guarda verso $icon $name ($distM m): la Qibla è alla sua sinistra',
+      'tr': '$icon $name ($distM m) yönüne bakın: Kıble solundadır',
+      'id': 'Hadap ke $icon $name ($distM m): Kiblat berada di sebelah kirinya',
+      'ru': 'Посмотрите на $icon $name ($distM м): Кибла левее',
+      'zh': '面向 $icon $name（$distM米）：朝向在其左侧',
+      'ja': '$icon $name（${distM}m）を向くと、キブラは左方向です',
+      'ko': '$icon $name(${distM}m)을 바라보면 키블라는 왼쪽입니다',
+    };
+    return map[l] ?? map['en']!;
+  }
+  final map = {
+    'fr': 'Regardez vers $icon $name ($distM m) : votre Qibla est à sa droite',
+    'en': 'Look toward $icon $name ($distM m): your Qibla is to its right',
+    'ar': 'انظر باتجاه $icon $name ($distM م): القبلة إلى يمينه',
+    'es': 'Mira hacia $icon $name ($distM m): la Qibla está a su derecha',
+    'pt': 'Olhe para $icon $name ($distM m): a Qibla está à direita',
+    'de': 'Schauen Sie Richtung $icon $name ($distM m): die Qibla liegt rechts davon',
+    'it': 'Guarda verso $icon $name ($distM m): la Qibla è alla sua destra',
+    'tr': '$icon $name ($distM m) yönüne bakın: Kıble sağındadır',
+    'id': 'Hadap ke $icon $name ($distM m): Kiblat berada di sebelah kanannya',
+    'ru': 'Посмотрите на $icon $name ($distM м): Кибла правее',
+    'zh': '面向 $icon $name（$distM米）：朝向在其右侧',
+    'ja': '$icon $name（${distM}m）を向くと、キブラは右方向です',
+    'ko': '$icon $name(${distM}m)을 바라보면 키블라는 오른쪽입니다',
+  };
+  return map[l] ?? map['en']!;
 }

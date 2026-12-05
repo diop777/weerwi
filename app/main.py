@@ -1646,30 +1646,66 @@ def _geo_bearing_and_dist_m(lat1: float, lon1: float, lat2: float, lon2: float) 
     return brg, dist_m
 
 
-def _classify_photon_poi(props: dict, is_en: bool) -> tuple[str, str, str, str] | None:
+_POI_CAT_LABELS: dict[str, dict[str, str]] = {
+    "mosque": {"fr": "Mosquée", "en": "Mosque", "ar": "مسجد", "es": "Mezquita", "pt": "Mesquita", "de": "Moschee", "it": "Moschea", "tr": "Cami", "id": "Masjid", "ru": "Мечеть", "zh": "清真寺", "ja": "モスク", "ko": "모스크"},
+    "pharmacy": {"fr": "Pharmacie", "en": "Pharmacy", "ar": "صيدلية", "es": "Farmacia", "pt": "Farmácia", "de": "Apotheke", "it": "Farmacia", "tr": "Eczane", "id": "Apotek", "ru": "Аптека", "zh": "药店", "ja": "薬局", "ko": "약국"},
+    "bakery": {"fr": "Boulangerie", "en": "Bakery", "ar": "مخبز", "es": "Panadería", "pt": "Padaria", "de": "Bäckerei", "it": "Panificio", "tr": "Fırın", "id": "Toko Roti", "ru": "Пекарня", "zh": "面包房", "ja": "パン屋", "ko": "빵집"},
+    "restaurant": {"fr": "Restaurant", "en": "Restaurant", "ar": "مطعم", "es": "Restaurante", "pt": "Restaurante", "de": "Restaurant", "it": "Ristorante", "tr": "Restoran", "id": "Restoran", "ru": "Ресторан", "zh": "餐厅", "ja": "レストラン", "ko": "식당"},
+    "shop": {"fr": "Commerce", "en": "Market", "ar": "متجر", "es": "Comercio", "pt": "Mercado", "de": "Markt", "it": "Negozio", "tr": "Market", "id": "Toko", "ru": "Магазин", "zh": "超市", "ja": "スーパー", "ko": "마트"},
+    "health": {"fr": "Clinique", "en": "Clinic", "ar": "عيادة", "es": "Clínica", "pt": "Clínica", "de": "Klinik", "it": "Clinica", "tr": "Hastane", "id": "Klinik", "ru": "Клиника", "zh": "医院", "ja": "病院", "ko": "병원"},
+    "bank": {"fr": "Banque", "en": "Bank", "ar": "بنك", "es": "Banco", "pt": "Banco", "de": "Bank", "it": "Banca", "tr": "Banka", "id": "Bank", "ru": "Банк", "zh": "银行", "ja": "銀行", "ko": "은행"},
+    "school": {"fr": "École", "en": "School", "ar": "مدرسة", "es": "Escuela", "pt": "Escola", "de": "Schule", "it": "Scuola", "tr": "Okul", "id": "Sekolah", "ru": "Школа", "zh": "学校", "ja": "学校", "ko": "학교"},
+    "fuel": {"fr": "Station", "en": "Gas Station", "ar": "محطة وقود", "es": "Gasolinera", "pt": "Posto", "de": "Tankstelle", "it": "Stazione", "tr": "Akaryakıt", "id": "SPBU", "ru": "АЗС", "zh": "加油站", "ja": "ガソリンスタンド", "ko": "주유소"},
+    "landmark": {"fr": "Repère", "en": "Landmark", "ar": "معلم", "es": "Lugar", "pt": "Referência", "de": "Wahrzeichen", "it": "Punto", "tr": "Nokta", "id": "Penanda", "ru": "Ориентир", "zh": "地标", "ja": "目印", "ko": "랜드마크"},
+}
+
+_POI_QUERIES_BY_LANG: dict[str, list[str]] = {
+    "fr": ["mosquee", "pharmacie", "boulangerie", "restaurant", "clinique", "banque"],
+    "en": ["mosque", "pharmacy", "bakery", "restaurant", "hospital", "supermarket"],
+    "ar": ["مسجد", "صيدلية", "مخبز", "مطعم", "مستشفى", "بنك"],
+    "es": ["mezquita", "farmacia", "panaderia", "restaurante", "hospital", "banco"],
+    "pt": ["mesquita", "farmacia", "padaria", "restaurante", "hospital", "banco"],
+    "de": ["moschee", "apotheke", "bäckerei", "restaurant", "krankenhaus", "bank"],
+    "it": ["moschea", "farmacia", "panificio", "ristorante", "ospedale", "banca"],
+    "tr": ["cami", "eczane", "fırın", "restoran", "hastane", "banka"],
+    "id": ["masjid", "apotek", "roti", "restoran", "rumah sakit", "bank"],
+    "ru": ["мечеть", "аптека", "пекарня", "ресторан", "больница", "банк"],
+    "zh": ["清真寺", "药店", "面包", "餐厅", "医院", "银行"],
+    "ja": ["モスク", "薬局", "パン", "レストラン", "病院", "銀行"],
+    "ko": ["모스크", "약국", "빵집", "식당", "병원", "은행"],
+}
+
+
+def _classify_photon_poi(props: dict, lang: str = "fr") -> tuple[str, str, str, str] | None:
+    l = (lang or "fr").lower()[:2]
     val = (props.get("osm_value") or "").lower()
     key = (props.get("osm_key") or "").lower()
     name_l = (props.get("name") or "").lower()
-    if val == "place_of_worship" or "mosqu" in name_l or "masjid" in name_l or "جامع" in name_l or "مسجد" in name_l:
-        return ("mosque", "🕌", "#10B981", "Mosque" if is_en else "Mosquée")
-    if val == "pharmacy" or "pharmac" in name_l or "صيدل" in name_l:
-        return ("pharmacy", "💊", "#EF4444", "Pharmacy" if is_en else "Pharmacie")
-    if val == "bakery" or "boulanger" in name_l or "patisser" in name_l or "bakery" in name_l or "مخبز" in name_l:
-        return ("bakery", "🥖", "#F59E0B", "Bakery" if is_en else "Boulangerie")
-    if val in ("restaurant", "cafe", "fast_food", "bar", "food_court") or "restaur" in name_l or "café" in name_l or "cafe" in name_l or "dibiterie" in name_l or "grill" in name_l:
-        return ("restaurant", "🍽️", "#F97316", "Restaurant")
+
+    def _lbl(cat: str) -> str:
+        m = _POI_CAT_LABELS.get(cat, {})
+        return m.get(l, m.get("en", cat))
+
+    if val == "place_of_worship" or any(k in name_l for k in ("mosqu", "masjid", "mezquit", "moschee", "moschea", "cami", "جامع", "مسجد", "мечет", "清真寺", "モスク", "모스크")):
+        return ("mosque", "🕌", "#10B981", _lbl("mosque"))
+    if val == "pharmacy" or any(k in name_l for k in ("pharmac", "farmac", "apothek", "eczane", "apotek", "صيدل", "аптек", "药店", "薬局", "약국")):
+        return ("pharmacy", "💊", "#EF4444", _lbl("pharmacy"))
+    if val == "bakery" or any(k in name_l for k in ("boulanger", "patisser", "bakery", "panader", "padaria", "bäcker", "panific", "fırın", "roti", "مخبز", "пекарн", "面包", "パン", "빵집")):
+        return ("bakery", "🥖", "#F59E0B", _lbl("bakery"))
+    if val in ("restaurant", "cafe", "fast_food", "bar", "food_court") or any(k in name_l for k in ("restaur", "restoran", "ristoran", "café", "cafe", "dibiterie", "grill", "مطعم", "ресторан", "餐厅", "レストラン", "식당")):
+        return ("restaurant", "🍽️", "#F97316", _lbl("restaurant"))
     if val in ("supermarket", "convenience", "mall", "marketplace", "butcher", "department_store", "greengrocer") or key == "shop":
-        return ("shop", "🛒", "#3B82F6", "Market" if is_en else "Commerce")
-    if val in ("hospital", "clinic", "doctors", "dentist") or "clinique" in name_l or "hopital" in name_l or "hôpital" in name_l or "hospital" in name_l:
-        return ("health", "🏥", "#EC4899", "Clinic" if is_en else "Clinique")
-    if val in ("bank", "atm") or "banque" in name_l or "bank" in name_l:
-        return ("bank", "🏦", "#06B6D4", "Bank" if is_en else "Banque")
-    if val in ("school", "college", "university", "kindergarten") or "école" in name_l or "ecole" in name_l or "lycée" in name_l or "institut" in name_l:
-        return ("school", "🏫", "#8B5CF6", "School" if is_en else "École")
-    if val == "fuel" or "station" in name_l or "total" in name_l or "shell" in name_l or "elton" in name_l:
-        return ("fuel", "⛽", "#64748B", "Gas Station" if is_en else "Station")
+        return ("shop", "🛒", "#3B82F6", _lbl("shop"))
+    if val in ("hospital", "clinic", "doctors", "dentist") or any(k in name_l for k in ("cliniqu", "hopital", "hôpital", "hospital", "clínic", "klinik", "krankenhaus", "ospedale", "hastane", "rumah sakit", "مستشف", "عياد", "больниц", "医院", "病院", "병원")):
+        return ("health", "🏥", "#EC4899", _lbl("health"))
+    if val in ("bank", "atm") or any(k in name_l for k in ("banque", "bank", "banco", "banca", "بنك", "банк", "银行", "銀行", "은행")):
+        return ("bank", "🏦", "#06B6D4", _lbl("bank"))
+    if val in ("school", "college", "university", "kindergarten") or any(k in name_l for k in ("école", "ecole", "lycée", "institut", "school", "escuela", "escola", "schule", "scuola", "okul", "sekolah", "مدرس", "школ", "学校", "학교")):
+        return ("school", "🏫", "#8B5CF6", _lbl("school"))
+    if val == "fuel" or any(k in name_l for k in ("station", "total", "shell", "elton", "gasolin", "tankstell")):
+        return ("fuel", "⛽", "#64748B", _lbl("fuel"))
     if val in ("park", "square", "monument", "townhall", "stadium", "post_office"):
-        return ("landmark", "📍", "#0EA5E9", "Landmark" if is_en else "Repère")
+        return ("landmark", "📍", "#0EA5E9", _lbl("landmark"))
     return None
 
 
@@ -1733,16 +1769,38 @@ def _format_qibla_landmark_guidance(lm: dict | None, street: str, lang: str) -> 
         return tpl.get(l, tpl["en"])
 
     if street:
-        return (
-            f"Depuis {street}, suivez le trait vert directement vers la Kaaba (La Mecque)."
-            if l == "fr"
-            else f"From {street}, follow the green line straight toward the Kaaba (Makkah)."
-        )
-    return (
-        "Votre rue exacte au centre — suivez le trait vert directement vers la Kaaba (La Mecque)."
-        if l == "fr"
-        else "Your exact street at center — follow the green line straight to the Kaaba (Makkah)."
-    )
+        tpl_s = {
+            "fr": f"Depuis {street}, suivez le trait vert directement vers la Kaaba (La Mecque).",
+            "en": f"From {street}, follow the green line straight toward the Kaaba (Makkah).",
+            "ar": f"من {street}، اتبع الخط الأخضر مباشرة نحو الكعبة المشرفة (مكة).",
+            "es": f"Desde {street}, sigue la línea verde directamente hacia la Kaaba (La Meca).",
+            "pt": f"A partir de {street}, siga a linha verde direto para a Caaba (Meca).",
+            "de": f"Folgen Sie ab {street} der grünen Linie direkt zur Kaaba (Mekka).",
+            "it": f"Da {street}, segui la linea verde direttamente verso la Kaaba (La Mecca).",
+            "tr": f"{street} konumundan yeşil çizgiyi doğrudan Kâbe’ye (Mekke) takip edin.",
+            "id": f"Dari {street}, ikuti garis hijau langsung menuju Ka’bah (Makkah).",
+            "ru": f"От {street} следуйте по зелёной линии прямо к Каабе (Мекка).",
+            "zh": f"从 {street} 出发，沿绿线直指麦加天房（克尔白）。",
+            "ja": f"{street} から緑のラインに沿ってメッカ（カアバ）の方角を向いてください。",
+            "ko": f"{street}에서 녹색 선을 따라 메카(카바) 방향을 확인하세요.",
+        }
+        return tpl_s.get(l, tpl_s["en"])
+    tpl_d = {
+        "fr": "Votre rue exacte au centre — suivez le trait vert directement vers la Kaaba (La Mecque).",
+        "en": "Your exact street at center — follow the green line straight to the Kaaba (Makkah).",
+        "ar": "موقعك الدقيق في المركز — اتبع الخط الأخضر مباشرة نحو الكعبة المشرفة (مكة).",
+        "es": "Tu calle en el centro — sigue la línea verde directamente hacia la Kaaba (La Meca).",
+        "pt": "Sua rua no centro — siga a linha verde direto para a Caaba (Meca).",
+        "de": "Ihre Straße in der Mitte — folgen Sie der grünen Linie direkt zur Kaaba (Mekka).",
+        "it": "La tua strada al centro — segui la linea verde direttamente verso la Kaaba (La Mecca).",
+        "tr": "Sokağınız merkezde — yeşil çizgiyi doğrudan Kâbe’ye (Mekke) takip edin.",
+        "id": "Jalan Anda di tengah — ikuti garis hijau langsung menuju Ka’bah (Makkah).",
+        "ru": "Ваша улица в центре — следуйте по зелёной линии прямо к Каабе (Мекка).",
+        "zh": "您的位置在中心 — 沿绿线直指麦加天房（克尔白）。",
+        "ja": "現在地が中心です — 緑のラインの方向がメッカ（カアバ）です。",
+        "ko": "현재 위치가 중앙입니다 — 녹색 선을 따라 메카(카바) 방향을 확인하세요.",
+    }
+    return tpl_d.get(l, tpl_d["en"])
 
 
 @app.get("/qibla/landmarks")
@@ -1794,26 +1852,9 @@ async def qibla_landmarks(
             pass
         return []
 
-    # Requêtes parallèles ultra-rapides couvrant mosquées, pharmacies, boulangeries, restaurants, commerces & cliniques
-    queries = (
-        [
-            ("mosquee", None),
-            ("pharmacie", None),
-            ("boulangerie", None),
-            ("restaurant", None),
-            ("clinique", None),
-            ("banque", None),
-        ]
-        if not is_en
-        else [
-            ("mosque", None),
-            ("pharmacy", None),
-            ("bakery", None),
-            ("restaurant", None),
-            ("hospital", None),
-            ("supermarket", None),
-        ]
-    )
+    # 4 requêtes parallèles optimisées dans la langue du pays (13 langues mondiales — rapide et sans surcharge Photon)
+    local_terms = _POI_QUERIES_BY_LANG.get(lcode, _POI_QUERIES_BY_LANG["en"])[:4]
+    queries = [(term, None) for term in local_terms]
 
     async with httpx.AsyncClient() as client:
         batches = await asyncio.gather(
@@ -1845,7 +1886,7 @@ async def qibla_landmarks(
             raw_name = (props.get("name") or "").strip()
             if not raw_name:
                 continue
-            cls = _classify_photon_poi(props, is_en=is_en)
+            cls = _classify_photon_poi(props, lang=lcode)
             if not cls:
                 continue
             cat_key, icon, color_hex, cat_label = cls

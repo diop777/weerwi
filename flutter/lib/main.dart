@@ -822,6 +822,11 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   }
 
   void _loadAllForCurrentCity() {
+    // Réinitialise les coordonnées & repères Qibla pour s'adapter immédiatement au nouveau pays/ville sélectionné
+    _qiblaLiveLat = null;
+    _qiblaLiveLon = null;
+    _qiblaLandmarksData = null;
+    _selectedQiblaPoiName = null;
     _loadEvening();
     _loadMonth();
     _loadHilal();
@@ -4260,7 +4265,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               child: CustomPaint(
                 painter: QiblaMapOverlayPainter(
                   qiblaDeg: qiblaDeg,
-                  westLabel: _isEn ? 'W' : 'O',
+                  westLabel: const ['fr', 'es', 'pt', 'it'].contains(_lang) ? 'O' : 'W',
                   fullScreen: fullScreen,
                 ),
               ),
@@ -4281,7 +4286,9 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     return GestureDetector(
       onTap: () {
         setState(() => _modal = _PhoneModal.qiblaMapFullScreen);
-        _locateForQiblaMap();
+        if (_qiblaLandmarksData == null) {
+          _loadQiblaLandmarks(mapLat, mapLon);
+        }
       },
       child: ClipRRect(
         borderRadius: BorderRadius.circular(20),
@@ -4368,25 +4375,10 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     String guidanceLabel;
     if (activeLm != null && _selectedQiblaPoiName != null && activeLm['name'] == _selectedQiblaPoiName) {
       final d = toD(activeLm['qibla_delta_deg']) ?? 0.0;
-      final ic = activeLm['icon'] ?? '📍';
-      final nm = activeLm['name'] ?? '';
-      final dm = activeLm['distance_m'] ?? 0;
-      if (d.abs() <= 20) {
-        guidanceLabel = _tr(
-          'Depuis votre position, votre Qibla est en direction de $ic $nm (à $dm m)',
-          'From your position, your Qibla is directly toward $ic $nm ($dm m away)',
-        );
-      } else if (d > 0) {
-        guidanceLabel = _tr(
-          'Regardez vers $ic $nm ($dm m) : votre Qibla est à sa gauche',
-          'Look toward $ic $nm ($dm m): your Qibla is to its left',
-        );
-      } else {
-        guidanceLabel = _tr(
-          'Regardez vers $ic $nm ($dm m) : votre Qibla est à sa droite',
-          'Look toward $ic $nm ($dm m): your Qibla is to its right',
-        );
-      }
+      final ic = (activeLm['icon'] as String?) ?? '📍';
+      final nm = (activeLm['name'] as String?) ?? '';
+      final dm = ((activeLm['distance_m'] as num?) ?? 0).toInt();
+      guidanceLabel = translateQiblaPoiGuidance(_lang, ic, nm, dm, d);
     } else {
       guidanceLabel = (_qiblaLandmarksData?['qibla_guidance'] as String?) ??
           _tr(
@@ -4801,7 +4793,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                   () {
                     setState(() => _qiblaMode = 2);
                     if (_qiblaLandmarksData == null) {
-                      _locateForQiblaMap();
+                      _loadQiblaLandmarks(_qiblaLiveLat ?? _city.lat, _qiblaLiveLon ?? _city.lon);
                     }
                   },
                 ),
@@ -4848,7 +4840,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                 painter: QiblaWatchPainter(
                   qiblaDeg: qDeg,
                   headingDeg: heading,
-                  westLabel: _isEn ? 'W' : 'O',
+                  westLabel: const ['fr', 'es', 'pt', 'it'].contains(_lang) ? 'O' : 'W',
                 ),
               ),
             )
@@ -6202,7 +6194,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           if ((p['method_label'] as String?)?.isNotEmpty == true) ...[
             const SizedBox(height: 4),
             Text(
-              '${_tr('Méthode', 'Method')} : ${p['method_label']}',
+              '${_tr('Méthode', 'Method')} : ${translateUi(_lang, p['method_label'] as String, p['method_label'] as String)}',
               style: const TextStyle(color: Colors.white54, fontSize: 10, fontWeight: FontWeight.w600),
             ),
           ],
@@ -6302,7 +6294,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                   moonAlt: moonAlt,
                   illumination: illum,
                   waxing: waxing,
-                  westLabel: _isEn ? 'W' : 'O',
+                  westLabel: const ['fr', 'es', 'pt', 'it'].contains(_lang) ? 'O' : 'W',
                 ),
               ),
             ),
@@ -6441,7 +6433,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                   moonAz: moonAz,
                   sunAz: sunAz,
                   moonAlt: moonAlt,
-                  westLabel: _isEn ? 'W' : 'O',
+                  westLabel: const ['fr', 'es', 'pt', 'it'].contains(_lang) ? 'O' : 'W',
                   deviceHeadingDeg: _compassHeading,
                   qiblaDeg: toD((d['qibla'] as Map<String, dynamic>?)?['bearing_deg']),
                 ),
