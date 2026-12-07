@@ -850,6 +850,53 @@ def localize_regions_rule(res: dict, lang: str) -> dict:
         return res
 
 
+    t = _DIAG_T[lang]
+    alt = rep.get("altitude_deg") or 0
+    if alt >= 12:
+        rep["turbulence_level"] = t["turb_low"]
+        rep["turbulence_note"] = t["turb_note_low"]
+    elif alt >= 5:
+        rep["turbulence_level"] = t["turb_mod"]
+        rep["turbulence_note"] = t["turb_note_low"]
+    else:
+        rep["turbulence_level"] = t["turb_high"]
+        rep["turbulence_note"] = t["turb_note_high"]
+
+    if cloud is not None:
+        c = float(cloud.get("total", 0))
+        if c < 20:
+            rep["weather_note"] = t["wx_clear"].format(c=f"{c:.0f}")
+        elif c < 50:
+            rep["weather_note"] = t["wx_part"].format(c=f"{c:.0f}")
+        elif c < 80:
+            rep["weather_note"] = t["wx_cloudy"].format(c=f"{c:.0f}")
+        else:
+            rep["weather_note"] = t["wx_overcast"].format(c=f"{c:.0f}")
+
+    cresc = rep.get("crescent")
+    if cresc:
+        vc = cresc.get("verdict_code")
+        if vc == "naked_eye":
+            rep["observation_tip"] = t["tip_naked"]
+        elif vc == "naked_eye_possible":
+            rep["observation_tip"] = t["tip_maybe"]
+        elif vc == "optical_only":
+            rep["observation_tip"] = t["tip_optical"]
+        else:
+            rep["observation_tip"] = t["tip_bad"]
+    elif rep.get("present_tonight"):
+        rep["observation_tip"] = t["tip_present"].format(illum=rep.get("illumination", 0))
+    else:
+        rep["observation_tip"] = t["tip_bad"]
+    return rep
+
+
+def localize_regions_rule(res: dict, lang: str) -> dict:
+    """Traduit la Règle d'Or astronomique régionale dans les 11 langues additionnelles."""
+    if lang in ("fr", "en") or lang not in _DIAG_T:
+        return res
+
+
 _PRAYER_SHIFT_I18N: dict[str, tuple[str, str]] = {
     "fr": (
         "🕌 Horaires de prière modifiés • {flag} {city}",
@@ -910,6 +957,68 @@ def prayer_shift_notification(lang: str, flag: str, city: str, changes: str) -> 
     l = (lang or "fr").lower()[:2]
     tpl_t, tpl_b = _PRAYER_SHIFT_I18N.get(l, _PRAYER_SHIFT_I18N["en"])
     return tpl_t.format(flag=flag, city=city), tpl_b.format(city=city, changes=changes)
+
+
+_OBSERVATORY_3D_I18N: dict[str, tuple[str, str]] = {
+    "fr": (
+        "🌍 Observatoire Astronomique 3D • {flag} {city}",
+        "Explorez en 3D le système Soleil–Terre–Lune en direct ({illum}% éclairée) et les zones mondiales de visibilité du croissant (Ramadan, Chawwal, Dhul Hijja). Appuyez pour ouvrir l'Observatoire 3D.",
+    ),
+    "en": (
+        "🌍 3D Astronomical Observatory • {flag} {city}",
+        "Explore the live 3D Sun–Earth–Moon system ({illum}% illuminated) and global crescent visibility zones (Ramadan, Shawwal, Dhul Hijjah). Tap to launch the 3D Observatory.",
+    ),
+    "ar": (
+        "🌍 المرصد الفلكي ثلاثي الأبعاد • {flag} {city}",
+        "استكشف نظام الشمس والأرض والقمر ثلاثي الأبعاد مباشرة ({illum}% مضاء) وخرائط رؤية الهلال عالمياً (رمضان، شوال، ذو الحجة). اضغط لفتح المرصد 3D.",
+    ),
+    "es": (
+        "🌍 Observatorio Astronómico 3D • {flag} {city}",
+        "Explora en 3D el sistema Sol–Tierra–Luna ({illum}% iluminada) y las zonas mundiales de visibilidad del creciente. Toca para abrir el Observatorio 3D.",
+    ),
+    "pt": (
+        "🌍 Observatório Astronómico 3D • {flag} {city}",
+        "Explore em 3D o sistema Sol–Terra–Lua ({illum}% iluminada) e as zonas mundiais de visibilidade do crescente. Toque para abrir o Observatório 3D.",
+    ),
+    "de": (
+        "🌍 Astronomisches 3D-Observatorium • {flag} {city}",
+        "Erkunden Sie das Sonne–Erde–Mond-System in 3D ({illum}% beleuchtet) sowie weltweite Mondsichel-Sichtbarkeitszonen. Tippen zum Öffnen.",
+    ),
+    "it": (
+        "🌍 Osservatorio Astronomico 3D • {flag} {city}",
+        "Esplora in 3D il sistema Sole–Terra–Luna ({illum}% illuminata) e le zone mondiali di visibilità della falce lunare. Tocca per aprire.",
+    ),
+    "tr": (
+        "🌍 3B Astronomi Gözlemevi • {flag} {city}",
+        "Güneş–Dünya–Ay sistemini ({illum}% aydınlık) ve dünya genelinde hilal görünürlük bölgelerini 3 boyutlu keşfedin. Açmak için dokunun.",
+    ),
+    "id": (
+        "🌍 Observatorium Astronomi 3D • {flag} {city}",
+        "Jelajahi sistem Matahari–Bumi–Bulan secara 3D ({illum}% bercahaya) dan peta visibilitas hilal dunia. Ketuk untuk membuka Observatorium 3D.",
+    ),
+    "ru": (
+        "🌍 Астрономическая 3D-обсерватория • {flag} {city}",
+        "Исследуйте систему Солнце–Земля–Луна в 3D ({illum}% освещено) и мировые зоны видимости серпа Луны. Нажмите, чтобы открыть.",
+    ),
+    "zh": (
+        "🌍 3D 天文观测台 • {flag} {city}",
+        "实时探索日–地–月 3D 系统（月面照明 {illum}%）及全球新月可见度预测图。点击立即进入 3D 观测台。",
+    ),
+    "ja": (
+        "🌍 3D 天文観測所 • {flag} {city}",
+        "太陽・地球・月のリアルタイム3D軌道（輝面比 {illum}%）と世界の新月可視マップを探索できます。タップして3D観測所を開く。",
+    ),
+    "ko": (
+        "🌍 3D 천문 관측소 • {flag} {city}",
+        "태양–지구–달 실시간 3D 시스템(조명률 {illum}%)과 전 세계 초승달 가시성 지도를 탐색하세요. 탭하여 3D 관측소 열기.",
+    ),
+}
+
+
+def observatory_3d_notification(lang: str, flag: str, city: str, illum: float | str) -> tuple[str, str]:
+    l = (lang or "fr").lower()[:2]
+    tpl_t, tpl_b = _OBSERVATORY_3D_I18N.get(l, _OBSERVATORY_3D_I18N["en"])
+    return tpl_t.format(flag=flag, city=city), tpl_b.format(city=city, illum=illum)
     t = _DIAG_T[lang]
     sen = res.get("sentinel") or {}
     counts = res.get("counts") or {}
@@ -997,3 +1106,65 @@ def prayer_shift_notification(lang: str, flag: str, city: str, changes: str) -> 
     l = (lang or "fr").lower()[:2]
     tpl_t, tpl_b = _PRAYER_SHIFT_I18N.get(l, _PRAYER_SHIFT_I18N["en"])
     return tpl_t.format(flag=flag, city=city), tpl_b.format(city=city, changes=changes)
+
+
+_OBSERVATORY_3D_I18N: dict[str, tuple[str, str]] = {
+    "fr": (
+        "🌍 Observatoire Astronomique 3D • {flag} {city}",
+        "Explorez en 3D le système Soleil–Terre–Lune en direct ({illum}% éclairée) et les zones mondiales de visibilité du croissant (Ramadan, Chawwal, Dhul Hijja). Appuyez pour ouvrir l'Observatoire 3D.",
+    ),
+    "en": (
+        "🌍 3D Astronomical Observatory • {flag} {city}",
+        "Explore the live 3D Sun–Earth–Moon system ({illum}% illuminated) and global crescent visibility zones (Ramadan, Shawwal, Dhul Hijjah). Tap to launch the 3D Observatory.",
+    ),
+    "ar": (
+        "🌍 المرصد الفلكي ثلاثي الأبعاد • {flag} {city}",
+        "استكشف نظام الشمس والأرض والقمر ثلاثي الأبعاد مباشرة ({illum}% مضاء) وخرائط رؤية الهلال عالمياً (رمضان، شوال، ذو الحجة). اضغط لفتح المرصد 3D.",
+    ),
+    "es": (
+        "🌍 Observatorio Astronómico 3D • {flag} {city}",
+        "Explora en 3D el sistema Sol–Tierra–Luna ({illum}% iluminada) y las zonas mundiales de visibilidad del creciente. Toca para abrir el Observatorio 3D.",
+    ),
+    "pt": (
+        "🌍 Observatório Astronómico 3D • {flag} {city}",
+        "Explore em 3D o sistema Sol–Terra–Lua ({illum}% iluminada) e as zonas mundiais de visibilidade do crescente. Toque para abrir o Observatório 3D.",
+    ),
+    "de": (
+        "🌍 Astronomisches 3D-Observatorium • {flag} {city}",
+        "Erkunden Sie das Sonne–Erde–Mond-System in 3D ({illum}% beleuchtet) sowie weltweite Mondsichel-Sichtbarkeitszonen. Tippen zum Öffnen.",
+    ),
+    "it": (
+        "🌍 Osservatorio Astronomico 3D • {flag} {city}",
+        "Esplora in 3D il sistema Sole–Terra–Luna ({illum}% illuminata) e le zone mondiali di visibilità della falce lunare. Tocca per aprire.",
+    ),
+    "tr": (
+        "🌍 3B Astronomi Gözlemevi • {flag} {city}",
+        "Güneş–Dünya–Ay sistemini ({illum}% aydınlık) ve dünya genelinde hilal görünürlük bölgelerini 3 boyutlu keşfedin. Açmak için dokunun.",
+    ),
+    "id": (
+        "🌍 Observatorium Astronomi 3D • {flag} {city}",
+        "Jelajahi sistem Matahari–Bumi–Bulan secara 3D ({illum}% bercahaya) dan peta visibilitas hilal dunia. Ketuk untuk membuka Observatorium 3D.",
+    ),
+    "ru": (
+        "🌍 Астрономическая 3D-обсерватория • {flag} {city}",
+        "Исследуйте систему Солнце–Земля–Луна в 3D ({illum}% освещено) и мировые зоны видимости серпа Луны. Нажмите, чтобы открыть.",
+    ),
+    "zh": (
+        "🌍 3D 天文观测台 • {flag} {city}",
+        "实时探索日–地–月 3D 系统（月面照明 {illum}%）及全球新月可见度预测图。点击立即进入 3D 观测台。",
+    ),
+    "ja": (
+        "🌍 3D 天文観測所 • {flag} {city}",
+        "太陽・地球・月のリアルタイム3D軌道（輝面比 {illum}%）と世界の新月可視マップを探索できます。タップして3D観測所を開く。",
+    ),
+    "ko": (
+        "🌍 3D 천문 관측소 • {flag} {city}",
+        "태양–지구–달 실시간 3D 시스템(조명률 {illum}%)과 전 세계 초승달 가시성 지도를 탐색하세요. 탭하여 3D 관측소 열기.",
+    ),
+}
+
+
+def observatory_3d_notification(lang: str, flag: str, city: str, illum: float | str) -> tuple[str, str]:
+    l = (lang or "fr").lower()[:2]
+    tpl_t, tpl_b = _OBSERVATORY_3D_I18N.get(l, _OBSERVATORY_3D_I18N["en"])
+    return tpl_t.format(flag=flag, city=city), tpl_b.format(city=city, illum=illum)

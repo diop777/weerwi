@@ -9,7 +9,7 @@ COPY flutter/pubspec.yaml flutter/pubspec.lock ./
 RUN flutter pub get
 COPY flutter ./
 RUN flutter build web --release --no-wasm-dry-run && \
-    python3 -c "import re; p='build/web/flutter_bootstrap.js'; s=open(p,'r',encoding='utf-8').read(); s=s.replace('\"mainJsPath\":\"main.dart.js\"','\"mainJsPath\":\"main.dart.js?v=8.1\"'); s=re.sub(r'_flutter\.loader\.load\(\{.*?\}\);','_flutter.loader.load();',s,flags=re.S); open(p,'w',encoding='utf-8').write(s)"
+    python3 -c "import re; p='build/web/flutter_bootstrap.js'; s=open(p,'r',encoding='utf-8').read(); s=s.replace('\"mainJsPath\":\"main.dart.js\"','\"mainJsPath\":\"main.dart.js?v=8.5\"'); s=re.sub(r'_flutter\.loader\.load\(\{.*?\}\);','_flutter.loader.load();',s,flags=re.S); open(p,'w',encoding='utf-8').write(s)"
 
 # Stage 2: Production FastAPI + NASA JPL DE421 + PostgreSQL/SQLite Runtime
 FROM python:3.12-slim

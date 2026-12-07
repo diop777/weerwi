@@ -299,3 +299,44 @@ def test_v8_detailed_health_config_ads_cache_and_telemetry():
     assert rt.json()["recorded"] is True
     errs = db.list_client_errors(limit=5)
     assert any(e["error_type"] == "NetworkTimeout" for e in errs)
+
+
+def test_observatory_3d_nasa_de421_and_13lang_notifications():
+    # 1. Préréglages spéciaux Ramadan (9), Chawwal (10) et Dhul Hijja (12)
+    for hm in (9, 10, 12):
+        rp = client.get(f"/observatory/hijri-presets?year=2027&hijri_month={hm}&lang=fr")
+        assert rp.status_code == 200
+        pdata = rp.json()
+        assert pdata["hijri_month"] == hm
+        assert "T" in pdata["conjunction_utc"]
+        assert len(pdata["evenings"]) == 3
+
+    # 2. État 3D Soleil-Terre-Lune + 195 pays + villes réelles (Sénégal, Arabie saoudite, Maroc, Indonésie)
+    for cc, city_q, crit, lg in [
+        ("SN", "Dakar", "odeh", "fr"),
+        ("SA", "Makkah", "yallop", "ar"),
+        ("MA", "Rabat", "odeh", "fr"),
+        ("ID", "Jakarta", "yallop", "id"),
+    ]:
+        rs = client.get(
+            f"/observatory/state?date=2027-02-07&country_code={cc}&city={city_q}&criterion={crit}&lang={lg}"
+        )
+        assert rs.status_code == 200
+        st = rs.json()
+        assert len(st["countries"]) >= 190
+        assert len(st["celestial_3d"]["orbit_ring_er"]) >= 50
+        assert len(st["celestial_3d"]["sun_geo_dir"]) == 3
+        assert st["disclaimer"]
+        loc = st["selected_location"]
+        assert loc["country_code"] == cc
+        assert loc["sunset"] and ":" in loc["sunset"]
+        assert loc["odeh_code"] in ("A", "B", "C", "D")
+        assert loc["yallop_code"] in ("A", "B", "C", "D", "E", "F")
+
+    # 3. Notification interactive Observatoire 3D présente dans /notifications/feed (action_tab = 4)
+    r_nf = client.get("/notifications/feed?country_code=SA&city=Makkah&lat=21.4225&lon=39.8262&utc_offset=3&lang=ar")
+    assert r_nf.status_code == 200
+    obs_alerts = [a for a in r_nf.json()["alerts"] if a["category"] == "observatory_3d_invite"]
+    assert len(obs_alerts) == 1
+    assert obs_alerts[0]["action_tab"] == 4
+    assert "3D" in obs_alerts[0]["title"] or "ثلاثي" in obs_alerts[0]["title"]

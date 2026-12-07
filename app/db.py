@@ -492,7 +492,7 @@ def upsert_subscriber(
                     "world_top5_hilal", "country_weather_daily", "country_weather_warning",
                     "sunset_observation_reminder", "astronomical_conjunction",
                     "national_sentinel", "weather_turbulence", "white_days_full_moon",
-                    "prayer_times_change",
+                    "prayer_times_change", "observatory_3d_invite",
                 ]
             ))
             eff_token = fcm_token if fcm_token is not None else (existing["fcm_token"] if existing else "")

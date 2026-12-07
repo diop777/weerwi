@@ -23,6 +23,7 @@ import prayer_pdf
 import push_service
 import security
 from routers import legal as legal_router
+from routers import observatory_3d as observatory_3d_router
 from routers import qibla_poi as qibla_poi_router
 
 # Initialisation optionnelle de Sentry en production (uniquement si SENTRY_DSN est configuré)
@@ -76,6 +77,7 @@ app = FastAPI(
 )
 
 app.include_router(legal_router.router)
+app.include_router(observatory_3d_router.router)
 app.include_router(qibla_poi_router.router)
 
 _cors_env = os.environ.get("WEERWI_CORS_ORIGINS", "").strip()
@@ -779,6 +781,25 @@ async def notifications_feed(
             "changes": p_shift["changes"],
             "date": d.isoformat(),
         })
+
+    # 1-bis. Invitation interactive vers l'Observatoire Astronomique 3D (195 pays, 13 langues, clic -> onglet 3D)
+    illum_val = round(float(evening_rep.get("illumination") or 0.0), 1)
+    obs3d_title, obs3d_body = notif_i18n.observatory_3d_notification(
+        notif_lang, weather_bundle.get("flag", "🌍"), city, illum_val
+    )
+    alerts.insert(0, {
+        "id": f"observatory_3d_invite_{d.isoformat()}",
+        "category": "observatory_3d_invite",
+        "action_tab": 4,
+        "country_code": cc_u,
+        "lang": notif_lang,
+        "lang_name": lang_name,
+        "rtl": is_rtl,
+        "level": "good",
+        "title": obs3d_title,
+        "body": obs3d_body,
+        "date": d.isoformat(),
+    })
 
     # 2. Rappel d'observation 30 min avant le coucher du Soleil local
     sunset_str = evening_rep.get("sunset") or "18:30"

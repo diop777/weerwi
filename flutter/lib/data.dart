@@ -845,4 +845,45 @@ class Api {
 
   static String privacyUrl(String lang) => buildUri('/privacy', {'lang': lang == 'fr' ? 'fr' : 'en'}).toString();
   static String termsUrl(String lang) => buildUri('/terms', {'lang': lang == 'fr' ? 'fr' : 'en'}).toString();
+
+  static Future<Map<String, dynamic>> observatoryState({
+    String? utcIso,
+    String? dateIso,
+    String criterion = 'odeh',
+    required String countryCode,
+    String? city,
+    double? lat,
+    double? lon,
+    double? utcOffset,
+    String lang = 'fr',
+  }) async {
+    final q = <String, String>{
+      'criterion': criterion,
+      'country_code': countryCode,
+      'lang': lang,
+    };
+    if (utcIso != null && utcIso.isNotEmpty) q['utc_iso'] = utcIso;
+    if (dateIso != null && dateIso.isNotEmpty) q['date'] = dateIso;
+    if (city != null && city.isNotEmpty) q['city'] = city;
+    if (lat != null) q['lat'] = lat.toStringAsFixed(4);
+    if (lon != null) q['lon'] = lon.toStringAsFixed(4);
+    if (utcOffset != null) q['utc_offset'] = '$utcOffset';
+    final r = await http.get(buildUri('/observatory/state', q)).timeout(const Duration(seconds: 25));
+    return _decode(r);
+  }
+
+  static Future<Map<String, dynamic>> observatoryHijriPresets({
+    required int year,
+    required int hijriMonth,
+    String lang = 'fr',
+  }) async {
+    final r = await http
+        .get(buildUri('/observatory/hijri-presets', {
+          'year': '$year',
+          'hijri_month': '$hijriMonth',
+          'lang': lang,
+        }))
+        .timeout(const Duration(seconds: 20));
+    return _decode(r);
+  }
 }

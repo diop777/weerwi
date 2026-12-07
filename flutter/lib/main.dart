@@ -24,6 +24,7 @@ import 'services/error_reporter.dart';
 import 'services/pdf_exporter.dart';
 import 'services/push_client.dart';
 import 'widgets/legal_and_account_sheets.dart';
+import 'widgets/observatory_3d_screen.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -2227,7 +2228,11 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           borderRadius: BorderRadius.circular(18),
           onTap: () {
             setState(() => _activePushBanner = null);
-            _switchTab(isWeather ? 0 : 2);
+            if (cat == 'observatory_3d_invite' || n['action_tab'] == 4) {
+              _switchTab(4);
+            } else {
+              _switchTab(isWeather ? 0 : 2);
+            }
           },
           child: Container(
             padding: const EdgeInsets.all(12),
@@ -3218,13 +3223,27 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                 itemBuilder: (context, i) {
                   final a = alerts[i];
                   final col = levelColor(a['level'] as String?);
+                  final cat = (a['category'] as String?) ?? '';
+                  final isObs3d = cat == 'observatory_3d_invite' || a['action_tab'] == 4;
                   final top5Flags = ((a['top5_flags'] as List?) ?? []).cast<String>();
-                  return Container(
+                  return InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: () {
+                      setState(() => _modal = _PhoneModal.none);
+                      if (isObs3d) {
+                        _switchTab(4);
+                      } else if (cat == 'prayer_times_change' || cat.startsWith('country_weather') || cat == 'weather_turbulence') {
+                        _switchTab(0);
+                      } else {
+                        _switchTab(2);
+                      }
+                    },
+                    child: Container(
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.04),
+                      color: isObs3d ? kCyan.withOpacity(0.09) : Colors.white.withOpacity(0.04),
                       borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: col.withOpacity(0.5)),
+                      border: Border.all(color: isObs3d ? kCyan.withOpacity(0.65) : col.withOpacity(0.5)),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -3235,7 +3254,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                             Expanded(
                               child: Text(
                                 (a['title'] as String?) ?? '',
-                                style: TextStyle(color: col, fontWeight: FontWeight.w900, fontSize: 12),
+                                style: TextStyle(color: isObs3d ? kCyan : col, fontWeight: FontWeight.w900, fontSize: 12),
                               ),
                             ),
                             const SizedBox(width: 6),
@@ -3262,6 +3281,27 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                           (a['body'] as String?) ?? '',
                           style: const TextStyle(color: Colors.white, fontSize: 11.5, height: 1.4),
                         ),
+                        if (isObs3d) ...[
+                          const SizedBox(height: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                            decoration: BoxDecoration(
+                              gradient: const LinearGradient(colors: [kGoldDeep, kGold]),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.public_rounded, color: kInk, size: 14),
+                                const SizedBox(width: 5),
+                                Text(
+                                  _tr('Ouvrir l’Observatoire 3D', 'Open 3D Observatory'),
+                                  style: const TextStyle(color: kInk, fontSize: 10.5, fontWeight: FontWeight.w900),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                         if (top5Flags.isNotEmpty) ...[
                           const SizedBox(height: 7),
                           Wrap(
@@ -3275,6 +3315,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                         ],
                       ],
                     ),
+                  ),
                   );
                 },
               ),
@@ -5609,6 +5650,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       (1, Icons.calendar_month_rounded, _tr('Calendrier', 'Calendar')),
       (2, Icons.mosque_rounded, 'Ramadan'),
       (3, Icons.map_rounded, _tr('Régions', 'Regions')),
+      (4, Icons.public_rounded, _tr('Globe 3D', '3D Globe')),
     ];
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -5636,19 +5678,21 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                     children: [
                       AnimatedContainer(
                         duration: const Duration(milliseconds: 200),
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
                         decoration: BoxDecoration(
                           color: sel ? kGold.withOpacity(0.22) : Colors.transparent,
                           borderRadius: BorderRadius.circular(16),
                         ),
-                        child: Icon(item.$2, size: 19, color: sel ? kGold : Colors.white60),
+                        child: Icon(item.$2, size: 18, color: sel ? kGold : Colors.white60),
                       ),
                       const SizedBox(height: 2),
                       Text(
                         item.$3,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           color: sel ? kGold : Colors.white60,
-                          fontSize: 10,
+                          fontSize: 9.5,
                           fontWeight: sel ? FontWeight.w800 : FontWeight.w500,
                         ),
                       ),
@@ -5693,7 +5737,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                 _buildHeader(),
                 const SizedBox(height: 10),
                 _buildHadithMarqueeBanner(),
-                if (_tab != 3) ...[
+                if (_tab != 3 && _tab != 4) ...[
                   const SizedBox(height: 12),
                   _buildLocalCountryCitiesBar(),
                 ],
@@ -5701,11 +5745,18 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                   const SizedBox(height: 16),
                   _buildNavigationTabs(),
                 ],
-                SizedBox(height: _tab == 3 ? 12 : 16),
+                SizedBox(height: (_tab == 3 || _tab == 4) ? 12 : 16),
                 if (_tab == 0) _buildEveningTab(),
                 if (_tab == 1) _buildCalendarTab(),
                 if (_tab == 2) _buildHilalTab(),
                 if (_tab == 3) _buildRegionsTab(),
+                if (_tab == 4)
+                  WeerWiObservatory3DScreen(
+                    initialCity: _city,
+                    lang: _lang,
+                    modalOccluded: _modal != _PhoneModal.none,
+                    onApplyCityToApp: _selectCity,
+                  ),
                 const SizedBox(height: 24),
                 _buildFooter(),
               ],
@@ -5755,7 +5806,51 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           mainAxisSize: MainAxisSize.min,
           children: [
             _buildLangSwitchBadge(),
-            const SizedBox(width: 4),
+            const SizedBox(width: 5),
+            InkWell(
+              customBorder: const CircleBorder(),
+              onTap: () {
+                setState(() => _modal = _PhoneModal.notifications);
+                if (_notifFeed.isEmpty && !_loadingNotifFeed) {
+                  _loadNotificationsFeed();
+                }
+              },
+              child: Tooltip(
+                message: _tr('Notifications', 'Notifications'),
+                child: SizedBox(
+                  width: 34,
+                  height: 34,
+                  child: Stack(
+                    children: [
+                      Container(
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: Colors.white.withOpacity(0.08),
+                          border: Border.all(color: kGold.withOpacity(0.5)),
+                        ),
+                        child: const Icon(Icons.notifications_rounded, color: kGold, size: 17),
+                      ),
+                      Positioned(
+                        right: 2,
+                        top: 2,
+                        child: Container(
+                          width: 8,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            color: kCyan,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: const Color(0xFF0A0F28), width: 1.2),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 5),
             if (_isGuest)
               InkWell(
                 borderRadius: BorderRadius.circular(20),
@@ -6028,6 +6123,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       (1, Icons.calendar_month_rounded, _tr('Calendrier Mensuel', 'Monthly Calendar')),
       (2, Icons.mosque_rounded, 'Hilal & Ramadan'),
       (3, Icons.map_rounded, _tr('Régions', 'Regions')),
+      (4, Icons.public_rounded, _tr('Observatoire 3D', '3D Observatory')),
     ];
     return Container(
       padding: const EdgeInsets.all(6),
@@ -6076,6 +6172,98 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     );
   }
 
+  Widget _buildObservatory3DHomePromoBanner(double illum) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(18),
+      onTap: () => _switchTab(4),
+      child: AnimatedBuilder(
+        animation: _pulse,
+        builder: (context, _) {
+          final glowAlpha = 0.22 + 0.16 * _pulse.value;
+          return Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0xFF152052), Color(0xFF0B1233)],
+              ),
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: kCyan.withOpacity(0.55), width: 1.2),
+              boxShadow: [
+                BoxShadow(color: kCyan.withOpacity(glowAlpha * 0.6), blurRadius: 16),
+              ],
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: RadialGradient(
+                      colors: [kCyan.withOpacity(0.32), const Color(0xFF0A1438)],
+                    ),
+                    border: Border.all(color: kCyan.withOpacity(0.65)),
+                  ),
+                  child: const Icon(Icons.public_rounded, color: kCyan, size: 21),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _tr('OBSERVATOIRE ASTRONOMIQUE 3D', '3D ASTRONOMICAL OBSERVATORY'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 0.4,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        _tr(
+                          'Explorez Soleil–Terre–Lune en 3D & visibilité mondiale (195 pays)',
+                          'Explore Sun–Earth–Moon in 3D & global crescent visibility (195 countries)',
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Colors.white70, fontSize: 10.5, height: 1.25),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(colors: [kGoldDeep, kGold]),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        _tr('Vue 3D', '3D View'),
+                        style: const TextStyle(color: kInk, fontSize: 11, fontWeight: FontWeight.w900),
+                      ),
+                      const SizedBox(width: 3),
+                      const Icon(Icons.arrow_forward_rounded, color: kInk, size: 14),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   // ═══════════════════════════ ONGLET 0 : CE SOIR ═══════════════════════════
   Widget _buildEveningTab() {
     final d = _eveningData;
@@ -6098,6 +6286,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             lang: _lang,
             onRetry: _loadAllForCurrentCity,
           ),
+        _buildObservatory3DHomePromoBanner(illum),
+        const SizedBox(height: 10),
         Column(
           children: [
             SizedBox(
