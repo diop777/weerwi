@@ -43,6 +43,8 @@ _RATE_BUCKETS: dict[tuple[str, str], deque] = defaultdict(deque)
 def _check_rate_limit(request: Request, bucket: str, max_calls: int, window_sec: int = 60) -> None:
     ip = (request.client.host if request.client else "unknown")
     now = time.monotonic()
+    if len(_RATE_BUCKETS) > 2000:
+        _RATE_BUCKETS.clear()
     q = _RATE_BUCKETS[(ip, bucket)]
     while q and (now - q[0]) > window_sec:
         q.popleft()
@@ -69,7 +71,7 @@ app = FastAPI(
     title="WeerWi API",
     description="Observatoire scientifique mondial du croissant lunaire sur les 5 continents "
                 "(NASA JPL DE421, critères Yallop & Odeh, Top 5 mondial, Qibla 3 modes, alertes météo 195 pays, 13 langues)",
-    version="8.0.0",
+    version="8.1.0",
     lifespan=_lifespan,
 )
 
@@ -1344,35 +1346,38 @@ async def auth_verify_code(req: VerifyOtpRequest):
 
 
 @app.post("/auth/login")
-async def auth_login(req: LoginRequest):
-    """Enregistre ou authentifie un compte utilisateur de façon persistante en SQLite et émet un JWT HS256 signé."""
+async def auth_login(req: LoginRequest, request: Request):
+    """Enregistre un nouveau compte ou vérifie strictement le mot de passe d'un compte existant, puis émet un JWT HS256."""
+    _check_rate_limit(request, "login", max_calls=12, window_sec=60)
     key = req.contact.strip().lower()
     if not key:
         raise HTTPException(400, "Contact manquant.")
-    user = db.upsert_user(
+    ok, user = db.authenticate_or_register_user(
         contact=key,
+        password=req.password,
         first_name=req.first_name,
         last_name=req.last_name,
-        password=req.password,
         channel=req.channel,
         country_code=req.country_code,
-        verified=True,
     )
+    if not ok or user is None:
+        raise HTTPException(401, "Identifiant ou mot de passe incorrect.")
     token = security.create_access_token(key, extra={"channel": req.channel})
     return {"authenticated": True, "user": user, "access_token": token, "token_type": "bearer"}
 
 
 @app.delete("/auth/account")
 async def auth_delete_account(req: DeleteAccountRequest, request: Request):
-    """Suppression définitive du compte et de ses abonnements (conformité App Store & Play Store + contrôle JWT)."""
+    """Suppression définitive du compte et de ses abonnements (contrôle JWT obligatoire)."""
     key = req.contact.strip().lower()
     if not key:
         raise HTTPException(400, "Contact manquant.")
     auth_hdr = request.headers.get("authorization", "").strip()
-    if auth_hdr.lower().startswith("bearer "):
-        payload = security.verify_access_token(auth_hdr[7:].strip())
-        if payload is None or payload.get("sub") != key:
-            raise HTTPException(401, "Jeton d'authentification invalide ou expiré.")
+    if not auth_hdr.lower().startswith("bearer "):
+        raise HTTPException(401, "Authentification Bearer requise pour supprimer ce compte.")
+    payload = security.verify_access_token(auth_hdr[7:].strip())
+    if payload is None or payload.get("sub") != key:
+        raise HTTPException(401, "Jeton d'authentification invalide ou expiré.")
     return db.delete_account(key)
 
 

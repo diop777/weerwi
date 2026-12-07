@@ -177,12 +177,13 @@ def _ddl_statements(is_pg: bool) -> list[str]:
 
 
 def init_db() -> None:
-    """Initialise le schéma PostgreSQL ou SQLite (idempotent au démarrage du serveur)."""
+    """Initialise le schéma PostgreSQL ou SQLite et purge le cache expiré (idempotent au démarrage)."""
     with _LOCK:
         con = _conn()
         try:
             for stmt in _ddl_statements(con._is_pg):
                 con.execute(stmt)
+            con.execute("DELETE FROM kv_cache WHERE expires_at < ?", (time.time(),))
             con.commit()
         finally:
             con.close()
@@ -332,12 +333,13 @@ def save_otp(contact: str, code: str, first_name: str, last_name: str, channel: 
 
 def verify_and_consume_otp(contact: str, entered_code: str) -> tuple[bool, dict | None]:
     key = contact.strip().lower()
+    is_prod = os.environ.get("WEERWI_ENV", "").strip().lower() == "production"
     with _LOCK:
         con = _conn()
         try:
             row = con.execute("SELECT * FROM otp_codes WHERE contact = ?", (key,)).fetchone()
             if row is None:
-                return True, None  # Compatibilité flux de démo si déjà consommé
+                return (False, None) if is_prod else (True, None)
             if row["code"] != entered_code.strip():
                 return False, None
             now_iso = _now_iso()
@@ -349,6 +351,58 @@ def verify_and_consume_otp(contact: str, entered_code: str) -> tuple[bool, dict 
             return True, info
         finally:
             con.close()
+
+
+def get_user(contact: str) -> dict | None:
+    key = contact.strip().lower()
+    if not key:
+        return None
+    with _LOCK:
+        con = _conn()
+        try:
+            row = con.execute("SELECT * FROM users WHERE contact = ?", (key,)).fetchone()
+            return dict(row) if row else None
+        finally:
+            con.close()
+
+
+def authenticate_or_register_user(
+    contact: str,
+    password: str,
+    first_name: str = "",
+    last_name: str = "",
+    channel: str = "sms",
+    country_code: str = "SN",
+) -> tuple[bool, dict | None]:
+    """
+    Si l'utilisateur existe déjà avec un mot de passe enregistré, vérifie strictement le mot de passe
+    sans jamais l'écraser. S'il n'existe pas encore (ou a été créé via OTP sans mot de passe), l'enregistre.
+    """
+    existing = get_user(contact)
+    if existing and existing.get("password_hash"):
+        if not password or not verify_password(password, existing["password_hash"]):
+            return False, None
+        # Met uniquement à jour les métadonnées non sensibles (sans écraser password_hash)
+        user = upsert_user(
+            contact=contact,
+            first_name=first_name,
+            last_name=last_name,
+            password="",
+            channel=channel or existing.get("channel", "sms"),
+            country_code=country_code or existing.get("country_code", "SN"),
+            verified=True,
+        )
+        return True, user
+    user = upsert_user(
+        contact=contact,
+        first_name=first_name,
+        last_name=last_name,
+        password=password,
+        channel=channel,
+        country_code=country_code,
+        verified=True,
+    )
+    return True, user
 
 
 def upsert_user(

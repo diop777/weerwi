@@ -126,7 +126,7 @@ class PrayerReminderService {
         playSound: true,
         sound: RawResourceAndroidNotificationSound('weerwi_adhan'),
       ),
-      iOS: DarwinNotificationDetails(presentSound: true),
+      iOS: DarwinNotificationDetails(presentSound: true, sound: 'weerwi_adhan.wav'),
     );
   }
 
@@ -157,11 +157,14 @@ class PrayerReminderService {
         'isha': 'Isha',
       };
       final details = _detailsForSound(sound);
-      final now = DateTime.now();
+      final nowUtc = DateTime.now().toUtc();
+      final cityOffsetMin = utcOffsetHours != null ? (utcOffsetHours * 60.0).round() : DateTime.now().timeZoneOffset.inMinutes;
+      final nowCityClock = nowUtc.add(Duration(minutes: cityOffsetMin));
       final int daysToSchedule = (lat != null && lon != null && utcOffsetHours != null) ? 7 : 1;
 
       for (int dayOffset = 0; dayOffset < daysToSchedule; dayOffset++) {
-        final dayDate = DateTime(now.year, now.month, now.day).add(Duration(days: dayOffset));
+        final dayDate = DateTime.utc(nowCityClock.year, nowCityClock.month, nowCityClock.day)
+            .add(Duration(days: dayOffset));
         final Map<String, dynamic> dayPrayers = (dayOffset == 0)
             ? prayers
             : OfflineAstroEngine.computePrayerTimes(
@@ -183,13 +186,14 @@ class PrayerReminderService {
           final m = int.tryParse(parts[1]);
           if (h == null || m == null) continue;
 
-          final targetLocal =
-              DateTime(dayDate.year, dayDate.month, dayDate.day, h, m).subtract(Duration(minutes: leadMinutes));
-          if (!targetLocal.isAfter(now.add(const Duration(seconds: 5)))) {
+          // Instant UTC exact à partir de l'heure locale de la ville (indépendant du fuseau OS de l'appareil)
+          final targetUtc = DateTime.utc(dayDate.year, dayDate.month, dayDate.day, h, m)
+              .subtract(Duration(minutes: cityOffsetMin + leadMinutes));
+          if (!targetUtc.isAfter(nowUtc.add(const Duration(seconds: 5)))) {
             continue;
           }
 
-          final scheduledTz = tz.TZDateTime.from(targetLocal.toUtc(), tz.UTC);
+          final scheduledTz = tz.TZDateTime.from(targetUtc, tz.UTC);
           final notifId = 500 + dayOffset * 10 + pIdx;
           final title = lang == 'fr'
               ? '🕌 ${names[key]} • $hhmm ($cityName)'

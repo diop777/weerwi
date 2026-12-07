@@ -73,6 +73,7 @@ def test_persistent_auth_otp_and_account_deletion():
     r2 = client.post("/auth/verify-code", json={"contact": contact, "code": code})
     assert r2.status_code == 200
     assert r2.json()["verified"] is True
+    otp_tok = r2.json()["access_token"]
 
     r3 = client.post("/notifications/register-token", json={
         "subscriber_id": contact,
@@ -87,7 +88,16 @@ def test_persistent_auth_otp_and_account_deletion():
     assert r3.status_code == 200
     assert r3.json()["registered"] is True
 
-    r_del = client.request("DELETE", "/auth/account", json={"contact": contact})
+    # Suppression sans jeton Bearer refusée (401)
+    r_no_jwt = client.request("DELETE", "/auth/account", json={"contact": contact})
+    assert r_no_jwt.status_code == 401
+
+    r_del = client.request(
+        "DELETE",
+        "/auth/account",
+        headers={"Authorization": f"Bearer {otp_tok}"},
+        json={"contact": contact},
+    )
     assert r_del.status_code == 200
     assert r_del.json()["deleted"] is True
     assert r_del.json()["users_removed"] >= 1
@@ -196,6 +206,13 @@ def test_jwt_security_headers_and_prayer_methods():
     tok = r_log.json()["access_token"]
     assert tok.count(".") == 2
 
+    # Un mauvais mot de passe sur un compte existant doit être rejeté (401) sans jamais écraser le compte
+    r_wrong_pw = client.post("/auth/login", json={
+        "contact": "jwt.test@weerwi.app", "password": "WrongPassword999",
+        "first_name": "Attacker", "country_code": "SN",
+    })
+    assert r_wrong_pw.status_code == 401
+
     r_forged = client.request(
         "DELETE", "/auth/account",
         headers={"Authorization": "Bearer forged.invalid.token"},
@@ -244,7 +261,7 @@ def test_v8_detailed_health_config_ads_cache_and_telemetry():
     rh = client.get("/health/detailed")
     assert rh.status_code == 200
     body = rh.json()
-    assert body["version"] == "8.0.0"
+    assert body["version"] == "8.1.0"
     assert body["database"]["engine"] in ("sqlite", "postgresql")
 
     # Configuration dynamique des tuiles & cadence publicitaire

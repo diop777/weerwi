@@ -50,6 +50,7 @@ class LocalCache {
           'full_name': fullName,
           'is_guest': isGuest,
           'lang': lang,
+          'access_token': Api.accessToken,
           'city': {
             'name': city.name,
             'country': city.country,
@@ -70,7 +71,12 @@ class LocalCache {
       final prefs = await SharedPreferences.getInstance();
       final raw = prefs.getString('weerwi_session');
       if (raw == null || raw.isEmpty) return null;
-      return jsonDecode(raw) as Map<String, dynamic>;
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      final savedTok = decoded['access_token'] as String?;
+      if (savedTok != null && savedTok.isNotEmpty) {
+        Api.accessToken = savedTok;
+      }
+      return decoded;
     } catch (_) {
       return null;
     }
@@ -78,6 +84,7 @@ class LocalCache {
 
   static Future<void> clearSession() async {
     try {
+      Api.accessToken = null;
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove('weerwi_session');
     } catch (_) {}

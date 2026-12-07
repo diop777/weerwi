@@ -347,6 +347,8 @@ async def qibla_landmarks(
         "landmarks": landmarks,
         "count": len(landmarks),
     }
+    if len(_QIBLA_LANDMARKS_CACHE) > 500:
+        _QIBLA_LANDMARKS_CACHE.clear()
     _QIBLA_LANDMARKS_CACHE[ckey] = (now_ts, res)
     if landmarks or street_name:
         db.cache_set(db_cache_key, res, ttl_seconds=21600)

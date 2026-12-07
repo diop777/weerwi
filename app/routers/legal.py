@@ -13,7 +13,7 @@ import db
 
 router = APIRouter()
 
-APP_VERSION = "8.0.0"
+APP_VERSION = "8.1.0"
 
 
 class ClientErrorReport(BaseModel):

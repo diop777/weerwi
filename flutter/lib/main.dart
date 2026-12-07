@@ -131,7 +131,6 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   String _notifLangLabel = '';
 
   bool get _isEn => _lang != 'fr';
-  String get _apiLang => _lang == 'fr' ? 'fr' : 'en';
   String _tr(String fr, String en) => translateUi(_lang, fr, en);
   String _tx(dynamic raw) => translateAstroText(_lang, (raw as String?) ?? '');
   String get _countryLabel => localizedCountryName(_city.countryCode, _city.country, _lang);
@@ -1310,7 +1309,12 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   @override
   Widget build(BuildContext context) {
     final screenW = MediaQuery.of(context).size.width;
-    final showPhoneFrame = _phoneMode && screenW > 540;
+    // Le châssis de démonstration "Téléphone Virtuel" est strictement réservé au Web grand écran (>600px).
+    // Sur tout vrai appareil Android / iPhone / iPad (!kIsWeb) ou mobile Web (<=600px), affichage natif plein écran
+    // avec vraie barre de navigation ancrée en bas + bannière AdMob + gestion native du bouton Retour Android.
+    final showPhoneFrame = kIsWeb && _phoneMode && screenW > 600;
+    final useMobileDock = !showPhoneFrame && (!kIsWeb || screenW <= 600);
+    final canExitApp = _modal == _PhoneModal.none && (_stage != _AppStage.ready || _tab == 0);
 
     final bodyContent = Stack(
       children: [
@@ -1326,15 +1330,22 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         SafeArea(
           child: Column(
             children: [
-              if (screenW > 540) _buildSimulatorToolbar(),
+              if (kIsWeb && screenW > 600) _buildSimulatorToolbar(),
               Expanded(
                 child: showPhoneFrame
                     ? Center(child: _buildAndroidVirtualPhone())
-                    : Stack(
+                    : Column(
                         children: [
-                          _buildStageContent(inPhone: false),
-                          if (_activePushBanner != null) _buildPushNotificationBanner(),
-                          if (_modal != _PhoneModal.none) _buildInScreenModalOverlay(),
+                          Expanded(
+                            child: Stack(
+                              children: [
+                                _buildStageContent(inPhone: useMobileDock),
+                                if (_activePushBanner != null) _buildPushNotificationBanner(),
+                                if (_modal != _PhoneModal.none) _buildInScreenModalOverlay(),
+                              ],
+                            ),
+                          ),
+                          if (useMobileDock && _stage == _AppStage.ready) _buildAndroidBottomNav(),
                         ],
                       ),
               ),
@@ -1344,18 +1355,31 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       ],
     );
 
-    return Scaffold(
-      body: _nightVisionMode
-          ? ColorFiltered(
-              colorFilter: const ColorFilter.matrix(<double>[
-                0.78, 0.22, 0.08, 0, 0,
-                0.00, 0.14, 0.00, 0, 0,
-                0.00, 0.00, 0.06, 0, 0,
-                0.00, 0.00, 0.00, 1, 0,
-              ]),
-              child: bodyContent,
-            )
-          : bodyContent,
+    return PopScope(
+      canPop: canExitApp,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (_modal == _PhoneModal.qiblaMapFullScreen) {
+          setState(() => _modal = _PhoneModal.qiblaFinder);
+        } else if (_modal != _PhoneModal.none) {
+          setState(() => _modal = _PhoneModal.none);
+        } else if (_stage == _AppStage.ready && _tab != 0) {
+          _switchTab(0);
+        }
+      },
+      child: Scaffold(
+        body: _nightVisionMode
+            ? ColorFiltered(
+                colorFilter: const ColorFilter.matrix(<double>[
+                  0.78, 0.22, 0.08, 0, 0,
+                  0.00, 0.14, 0.00, 0, 0,
+                  0.00, 0.00, 0.06, 0, 0,
+                  0.00, 0.00, 0.00, 1, 0,
+                ]),
+                child: bodyContent,
+              )
+            : bodyContent,
+      ),
     );
   }
 
@@ -5822,11 +5846,6 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     return _tr('Compte vérifié', 'Verified Account');
   }
 
-  bool _isEnglishSpeakingCountry(String countryCode) {
-    const anglophoneCodes = {'GM', 'GH', 'NG', 'SL', 'LR'};
-    return anglophoneCodes.contains(countryCode.toUpperCase());
-  }
-
   Widget _buildHadithTickerUnit(String translation) {
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -5956,7 +5975,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         SectionTitle(
-          '${_tr('RÉGIONS DE VOTRE PAYS', 'REGIONS IN YOUR COUNTRY')} • ${_countryLabel.toUpperCase()} (${_city.flag} • ${_countryCities.length})',
+          '${_tr('RÉGIONS DE VOTRE PAYS', 'REGIONS IN YOUR COUNTRY')} • ${_countryLabel.toUpperCase()} (${_city.flag} • ${_countryCities.isNotEmpty ? _countryCities.length : _regionCount})',
           icon: Icons.place_rounded,
         ),
         const SizedBox(height: 8),
