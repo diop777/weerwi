@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:weerwi/i18n.dart';
+import 'package:weerwi/services/adhan_player.dart';
 import 'package:weerwi/widgets/legal_and_account_sheets.dart';
 import 'package:weerwi/widgets/observatory_3d_screen.dart';
 
@@ -44,5 +45,13 @@ void main() {
     expect(hit, isNotNull);
     expect(hit!.$1, closeTo(14.69, 0.5));
     expect(hit.$2, closeTo(-17.44, 0.5));
+  });
+
+  test('Muezzin Adhan catalog exposes 6 authentic Muezzin voices + chime & silent', () {
+    expect(kWeerWiMuezzins.length, 8);
+    expect(kWeerWiMuezzins.where((m) => m.isAdhanVoice).length, 6);
+    expect(normalizeMuezzinId('adhan'), 'adhan_makkah');
+    expect(normalizeMuezzinId('adhan_cairo'), 'adhan_cairo');
+    expect(findMuezzinById('adhan_aqsa').rawResource, 'adhan_aqsa');
   });
 }

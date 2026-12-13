@@ -20,6 +20,7 @@ import 'data.dart';
 import 'i18n.dart';
 import 'prayer_notif.dart';
 import 'qibla_sensor.dart';
+import 'services/adhan_player.dart';
 import 'services/error_reporter.dart';
 import 'services/pdf_exporter.dart';
 import 'services/push_client.dart';
@@ -287,7 +288,10 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   String? _selectedQiblaPoiName;
   String _prayerMethod = 'auto';
   int _prayerLeadMin = 0;
-  String _prayerSound = 'adhan';
+  String _prayerSound = 'adhan_makkah';
+  bool _prayerFajrSpecial = true;
+  String? _lastTriggeredAdhanSlot;
+  String? _liveRingingPrayerLabel;
   bool _downloadingPrayerPdf = false;
   int _tabSwitchCount = 0;
   Map<String, bool> _prayerAlarms = {
@@ -309,9 +313,14 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       ..repeat(reverse: true);
     _marqueeCtrl = AnimationController(vsync: this, duration: const Duration(seconds: 16))..repeat();
     _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted && _stage == _AppStage.ready && (_tab == 0 || _tab == 2)) {
-        setState(() => _nowUtc = DateTime.now().toUtc());
+      if (!mounted || _stage != _AppStage.ready) return;
+      final nowU = DateTime.now().toUtc();
+      if (_tab == 0 || _tab == 2) {
+        setState(() => _nowUtc = nowU);
+      } else {
+        _nowUtc = nowU;
       }
+      _checkLiveInAppAdhanAlarm(nowU);
     });
     _loadWorldCountries();
     _initNativeSensorsAndPush();
@@ -371,13 +380,58 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     } catch (_) {}
   }
 
+  void _checkLiveInAppAdhanAlarm(DateTime nowUtc) {
+    final p = (_eveningData?['prayers'] as Map<String, dynamic>?) ?? const {};
+    if (p.isEmpty || _prayerSound == 'silent') return;
+    final cityClock = nowUtc.add(Duration(minutes: (_city.tz * 60.0).round()));
+    final targetClock = cityClock.add(Duration(minutes: _prayerLeadMin));
+    final hhmm =
+        '${targetClock.hour.toString().padLeft(2, '0')}:${targetClock.minute.toString().padLeft(2, '0')}';
+    final dayTag = '${cityClock.year}-${cityClock.month}-${cityClock.day}';
+
+    const labels = {
+      'fajr': 'Fajr',
+      'dhuhr': 'Dhuhr',
+      'asr': 'Asr',
+      'maghrib': 'Maghrib',
+      'isha': 'Isha',
+    };
+    for (final entry in labels.entries) {
+      if (_prayerAlarms[entry.key] != true) continue;
+      if (p[entry.key] == hhmm) {
+        final slotKey = '${dayTag}_${entry.key}_$hhmm';
+        if (_lastTriggeredAdhanSlot == slotKey) return;
+        _lastTriggeredAdhanSlot = slotKey;
+        final voice = findMuezzinById(_prayerSound);
+        setState(() {
+          _liveRingingPrayerLabel = '${entry.value} ($hhmm) • ${voice.title(_lang)}';
+        });
+        WeerWiAdhanPlayer.play(
+          _prayerSound,
+          isFajrPrayer: entry.key == 'fajr',
+          fajrSpecial: _prayerFajrSpecial,
+          onStateChanged: () {
+            if (!mounted) return;
+            if (!WeerWiAdhanPlayer.isPlaying) {
+              setState(() => _liveRingingPrayerLabel = null);
+            } else {
+              setState(() {});
+            }
+          },
+        );
+        return;
+      }
+    }
+  }
+
   Future<void> _loadPrayerSettings() async {
     final s = await PrayerReminderService.loadSettings();
     if (!mounted) return;
     setState(() {
       _prayerMethod = (s['method'] as String?) ?? 'auto';
       _prayerLeadMin = (s['lead_minutes'] as int?) ?? 0;
-      _prayerSound = (s['sound'] as String?) ?? 'adhan';
+      _prayerSound = normalizeMuezzinId(s['sound'] as String?);
+      _prayerFajrSpecial = (s['fajr_special'] as bool?) ?? true;
       _prayerAlarms = Map<String, bool>.from((s['enabled'] as Map?) ?? _prayerAlarms);
     });
   }
@@ -387,6 +441,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       method: _prayerMethod,
       leadMinutes: _prayerLeadMin,
       sound: _prayerSound,
+      fajrSpecial: _prayerFajrSpecial,
       enabled: _prayerAlarms,
     );
     final p = (_eveningData?['prayers'] as Map<String, dynamic>?) ?? {};
@@ -403,6 +458,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         method: _prayerMethod,
         countryCode: _city.countryCode,
         sound: _prayerSound,
+        fajrSpecial: _prayerFajrSpecial,
       );
     }
     if (reloadEvening) {
@@ -1164,6 +1220,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           method: _prayerMethod,
           countryCode: _city.countryCode,
           sound: _prayerSound,
+          fajrSpecial: _prayerFajrSpecial,
         ));
       }
     } catch (_) {
@@ -1341,6 +1398,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                             child: Stack(
                               children: [
                                 _buildStageContent(inPhone: useMobileDock),
+                                if (_liveRingingPrayerLabel != null) _buildLiveRingingAdhanBanner(),
                                 if (_activePushBanner != null) _buildPushNotificationBanner(),
                                 if (_modal != _PhoneModal.none) _buildInScreenModalOverlay(),
                               ],
@@ -1363,6 +1421,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         if (_modal == _PhoneModal.qiblaMapFullScreen) {
           setState(() => _modal = _PhoneModal.qiblaFinder);
         } else if (_modal != _PhoneModal.none) {
+          WeerWiAdhanPlayer.stop();
           setState(() => _modal = _PhoneModal.none);
         } else if (_stage == _AppStage.ready && _tab != 0) {
           _switchTab(0);
@@ -1509,6 +1568,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                               child: Stack(
                                 children: [
                                   _buildStageContent(inPhone: true),
+                                  if (_liveRingingPrayerLabel != null) _buildLiveRingingAdhanBanner(),
                                   if (_activePushBanner != null) _buildPushNotificationBanner(),
                                   if (_modal != _PhoneModal.none) _buildInScreenModalOverlay(),
                                 ],
@@ -2209,6 +2269,68 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     );
   }
 
+  Widget _buildLiveRingingAdhanBanner() {
+    final lbl = _liveRingingPrayerLabel;
+    if (lbl == null) return const SizedBox.shrink();
+    return Positioned(
+      top: 8,
+      left: 10,
+      right: 10,
+      child: Material(
+        color: Colors.transparent,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(colors: [Color(0xFF0E3B2E), Color(0xFF0A1D36)]),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: kGold, width: 1.4),
+            boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.65), blurRadius: 18)],
+          ),
+          child: Row(
+            children: [
+              const Icon(Icons.volume_up_rounded, color: kGold, size: 22),
+              const SizedBox(width: 9),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      _tr('🕌 Adhan en cours', '🕌 Adhan Playing'),
+                      style: const TextStyle(color: kGold, fontSize: 11, fontWeight: FontWeight.w900),
+                    ),
+                    Text(
+                      lbl,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: kRed,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  minimumSize: Size.zero,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+                onPressed: () async {
+                  await WeerWiAdhanPlayer.stop();
+                  if (mounted) setState(() => _liveRingingPrayerLabel = null);
+                },
+                icon: const Icon(Icons.stop_rounded, size: 15),
+                label: Text(_tr('Arrêter', 'Stop'), style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w900)),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   // ═══════════════════════════ BANNIÈRE NOTIFICATION PUSH ABONNÉS ═══════════════════════════
   Widget _buildPushNotificationBanner() {
     final n = _activePushBanner;
@@ -2375,7 +2497,10 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
 
     return Positioned.fill(
       child: GestureDetector(
-        onTap: () => setState(() => _modal = _PhoneModal.none),
+        onTap: () {
+          WeerWiAdhanPlayer.stop();
+          setState(() => _modal = _PhoneModal.none);
+        },
         child: Container(
           color: Colors.black.withOpacity(0.72),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
@@ -5218,7 +5343,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     ];
 
     return Container(
-      padding: const EdgeInsets.all(16),
+      constraints: const BoxConstraints(maxHeight: 610),
+      padding: const EdgeInsets.all(15),
       decoration: BoxDecoration(
         color: const Color(0xFF101432),
         borderRadius: BorderRadius.circular(24),
@@ -5236,60 +5362,211 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    _tr('Rappels Prières & Méthode', 'Prayer Alarms & Method'),
-                    style: const TextStyle(color: Colors.white, fontSize: 14.5, fontWeight: FontWeight.w900),
+                    _tr('Adhan, Muezzins & Alertes Prières', 'Adhan, Muezzins & Prayer Alarms'),
+                    style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w900),
                   ),
                 ),
                 IconButton(
                   visualDensity: VisualDensity.compact,
-                  onPressed: () => setState(() => _modal = _PhoneModal.none),
+                  onPressed: () {
+                    WeerWiAdhanPlayer.stop();
+                    setState(() => _modal = _PhoneModal.none);
+                  },
                   icon: const Icon(Icons.cancel_rounded, color: Colors.white70, size: 20),
                 ),
               ],
             ),
             const SizedBox(height: 8),
-            Text(
-              _tr('Méthode de calcul officielle', 'Calculation Method'),
-              style: const TextStyle(color: kGold, fontSize: 11.5, fontWeight: FontWeight.w900),
+            // 1. Catalogue des Muezzins authentiques avec bouton Écouter / Stop
+            Row(
+              children: [
+                const Icon(Icons.record_voice_over_rounded, color: kGold, size: 15),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    _tr('Choisir votre Muezzin (Sonnerie Adhan)', 'Choose Your Muezzin (Adhan Voice)'),
+                    style: const TextStyle(color: kGold, fontSize: 11.5, fontWeight: FontWeight.w900),
+                  ),
+                ),
+              ],
             ),
             const SizedBox(height: 6),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: methods.map((m) {
-                final active = _prayerMethod == m.$1;
-                return InkWell(
-                  borderRadius: BorderRadius.circular(14),
+            ...kWeerWiMuezzins.map((m) {
+              final selected = normalizeMuezzinId(_prayerSound) == m.id;
+              final isPlayingThis = WeerWiAdhanPlayer.playingId == m.id;
+              return Container(
+                margin: const EdgeInsets.only(bottom: 6),
+                decoration: BoxDecoration(
+                  color: selected ? kGold.withOpacity(0.14) : Colors.white.withOpacity(0.04),
+                  borderRadius: BorderRadius.circular(13),
+                  border: Border.all(
+                    color: selected ? kGold : (isPlayingThis ? kCyan : Colors.white12),
+                    width: selected ? 1.4 : 1.0,
+                  ),
+                ),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(13),
                   onTap: () {
-                    setState(() => _prayerMethod = m.$1);
-                    _saveAndSyncPrayerSettings(reloadEvening: true);
+                    setState(() => _prayerSound = m.id);
+                    _saveAndSyncPrayerSettings();
                   },
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: active ? kGold.withOpacity(0.22) : Colors.white.withOpacity(0.05),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: active ? kGold : Colors.white12, width: active ? 1.4 : 1.0),
-                    ),
-                    child: Text(
-                      m.$2,
-                      style: TextStyle(
-                        color: active ? kGold : Colors.white70,
-                        fontSize: 10.5,
-                        fontWeight: active ? FontWeight.w900 : FontWeight.w600,
-                      ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                    child: Row(
+                      children: [
+                        Icon(
+                          selected ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded,
+                          color: selected ? kGold : Colors.white38,
+                          size: 17,
+                        ),
+                        const SizedBox(width: 7),
+                        Text(m.icon, style: const TextStyle(fontSize: 17)),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                m.title(_lang),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: selected ? kGold : Colors.white,
+                                  fontSize: 11.8,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              Text(
+                                m.subtitle(_lang),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(color: Colors.white54, fontSize: 10),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (m.id != 'silent') ...[
+                          const SizedBox(width: 6),
+                          InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: () async {
+                              if (isPlayingThis) {
+                                await WeerWiAdhanPlayer.stop();
+                                if (mounted) setState(() {});
+                              } else {
+                                await WeerWiAdhanPlayer.play(
+                                  m.id,
+                                  onStateChanged: () {
+                                    if (mounted) setState(() {});
+                                  },
+                                );
+                              }
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                              decoration: BoxDecoration(
+                                color: isPlayingThis ? kRed.withOpacity(0.22) : kCyan.withOpacity(0.16),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: isPlayingThis ? kRed : kCyan.withOpacity(0.6)),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    isPlayingThis ? Icons.stop_rounded : Icons.play_arrow_rounded,
+                                    color: isPlayingThis ? kRed : kCyan,
+                                    size: 15,
+                                  ),
+                                  const SizedBox(width: 3),
+                                  Text(
+                                    isPlayingThis ? _tr('Stop', 'Stop') : _tr('Écouter', 'Listen'),
+                                    style: TextStyle(
+                                      color: isPlayingThis ? kRed : kCyan,
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w900,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                   ),
-                );
-              }).toList(),
-            ),
-            const SizedBox(height: 12),
+                ),
+              );
+            }),
+            if (findMuezzinById(_prayerSound).isAdhanVoice) ...[
+              Container(
+                margin: const EdgeInsets.only(top: 2, bottom: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: kCyan.withOpacity(0.08),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: kCyan.withOpacity(0.3)),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.wb_twilight_rounded, color: kCyan, size: 16),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _tr('Adhan spécial Fajr (La Mecque)', 'Special Fajr Adhan (Makkah)'),
+                            style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w800),
+                          ),
+                          Text(
+                            '« As-salatu khayrun min an-nawm »',
+                            style: TextStyle(color: kCyan.withOpacity(0.85), fontSize: 9.8, fontStyle: FontStyle.italic),
+                          ),
+                        ],
+                      ),
+                    ),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: () async {
+                        if (WeerWiAdhanPlayer.playingId == 'fajr_preview') {
+                          await WeerWiAdhanPlayer.stop();
+                        } else {
+                          await WeerWiAdhanPlayer.play(
+                            'adhan_makkah',
+                            isFajrPrayer: true,
+                            fajrSpecial: true,
+                            onStateChanged: () {
+                              if (mounted) setState(() {});
+                            },
+                          );
+                        }
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                        child: Icon(Icons.volume_up_rounded, color: kCyan.withOpacity(0.9), size: 16),
+                      ),
+                    ),
+                    Switch(
+                      value: _prayerFajrSpecial,
+                      activeColor: kCyan,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      onChanged: (v) {
+                        setState(() => _prayerFajrSpecial = v);
+                        _saveAndSyncPrayerSettings();
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            const SizedBox(height: 6),
+            // 2. Prières activées & Délai
             Row(
               children: [
                 Expanded(
                   child: Text(
-                    _tr('Rappels quotidiens', 'Daily Prayer Reminders'),
-                    style: const TextStyle(color: kCyan, fontSize: 11.5, fontWeight: FontWeight.w900),
+                    _tr('Alarmes prières (7 jours)', 'Prayer Alarms (7 days)'),
+                    style: const TextStyle(color: kGreen, fontSize: 11.5, fontWeight: FontWeight.w900),
                   ),
                 ),
                 _miniChip(
@@ -5313,46 +5590,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                 ),
               ],
             ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Text(
-                  _tr('Son de l’alarme (7 jours)', 'Alarm Sound (7 days)'),
-                  style: const TextStyle(color: Colors.white70, fontSize: 10.5, fontWeight: FontWeight.w700),
-                ),
-                const Spacer(),
-                _miniChip(
-                  _tr('🔊 Appel', '🔊 Adhan'),
-                  _prayerSound == 'adhan',
-                  kGreen,
-                  () {
-                    setState(() => _prayerSound = 'adhan');
-                    _saveAndSyncPrayerSettings();
-                  },
-                ),
-                const SizedBox(width: 4),
-                _miniChip(
-                  _tr('🔔 Doux', '🔔 Chime'),
-                  _prayerSound == 'chime',
-                  kCyan,
-                  () {
-                    setState(() => _prayerSound = 'chime');
-                    _saveAndSyncPrayerSettings();
-                  },
-                ),
-                const SizedBox(width: 4),
-                _miniChip(
-                  _tr('🔕 Muet', '🔕 Silent'),
-                  _prayerSound == 'silent',
-                  Colors.white60,
-                  () {
-                    setState(() => _prayerSound = 'silent');
-                    _saveAndSyncPrayerSettings();
-                  },
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
             ...prayerRows.map((row) {
               final on = _prayerAlarms[row.$1] == true;
               return Container(
@@ -5391,6 +5629,43 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                 ),
               );
             }),
+            const SizedBox(height: 8),
+            // 3. Méthode de calcul officielle
+            Text(
+              _tr('Méthode de calcul officielle', 'Calculation Method'),
+              style: const TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: methods.map((m) {
+                final active = _prayerMethod == m.$1;
+                return InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: () {
+                    setState(() => _prayerMethod = m.$1);
+                    _saveAndSyncPrayerSettings(reloadEvening: true);
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: active ? kGold.withOpacity(0.22) : Colors.white.withOpacity(0.05),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: active ? kGold : Colors.white12, width: active ? 1.4 : 1.0),
+                    ),
+                    child: Text(
+                      m.$2,
+                      style: TextStyle(
+                        color: active ? kGold : Colors.white70,
+                        fontSize: 10.5,
+                        fontWeight: active ? FontWeight.w900 : FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
           ],
         ),
       ),

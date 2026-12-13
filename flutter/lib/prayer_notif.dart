@@ -6,10 +6,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest_all.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 
+import 'services/adhan_player.dart';
 import 'services/offline_astro.dart';
 
 /// Préférences et alarmes natives programmées sur 7 jours (35 créneaux exacts via zonedSchedule)
-/// pour les 5 prières (Fajr, Dhuhr, Asr, Maghrib, Isha) + méthode de calcul officielle + choix audio.
+/// avec choix du Muezzin authentique (La Mecque, Médine, Al-Aqsa, Le Caire, Maghreb/Afrique de l'Ouest, Al-Hussary)
+/// et Adhan spécial Fajr (« As-salatu khayrun min an-nawm »).
 class PrayerReminderService {
   static const _kPrefsKey = 'weerwi_prayer_settings_v1';
   static final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
@@ -27,7 +29,8 @@ class PrayerReminderService {
         return {
           'method': (decoded['method'] as String?) ?? 'auto',
           'lead_minutes': (decoded['lead_minutes'] as int?) ?? 0,
-          'sound': (decoded['sound'] as String?) ?? 'adhan',
+          'sound': normalizeMuezzinId(decoded['sound'] as String?),
+          'fajr_special': (decoded['fajr_special'] as bool?) ?? true,
           'enabled': Map<String, bool>.from((decoded['enabled'] as Map?) ?? {}),
         };
       }
@@ -35,7 +38,8 @@ class PrayerReminderService {
     return {
       'method': 'auto',
       'lead_minutes': 0,
-      'sound': 'adhan',
+      'sound': 'adhan_makkah',
+      'fajr_special': true,
       'enabled': {
         'fajr': true,
         'dhuhr': false,
@@ -50,7 +54,8 @@ class PrayerReminderService {
     required String method,
     required int leadMinutes,
     required Map<String, bool> enabled,
-    String sound = 'adhan',
+    String sound = 'adhan_makkah',
+    bool fajrSpecial = true,
   }) async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -59,7 +64,8 @@ class PrayerReminderService {
         jsonEncode({
           'method': method,
           'lead_minutes': leadMinutes,
-          'sound': sound,
+          'sound': normalizeMuezzinId(sound),
+          'fajr_special': fajrSpecial,
           'enabled': enabled,
         }),
       );
@@ -89,8 +95,15 @@ class PrayerReminderService {
     } catch (_) {}
   }
 
-  static NotificationDetails _detailsForSound(String soundMode) {
-    if (soundMode == 'silent') {
+  /// Construit un canal Android dédié par Muezzin (obligatoire sur Android 8+ car le son d'un canal est immuable)
+  /// et associe le clip vocal <29s `.wav` correspondant sur iPhone (iOS).
+  static NotificationDetails _detailsForMuezzin({
+    required String soundMode,
+    required bool isFajr,
+    required bool fajrSpecial,
+  }) {
+    final voice = findMuezzinById(soundMode);
+    if (voice.id == 'silent') {
       return const NotificationDetails(
         android: AndroidNotificationDetails(
           'weerwi_prayers_silent',
@@ -103,34 +116,43 @@ class PrayerReminderService {
         iOS: DarwinNotificationDetails(presentSound: false),
       );
     }
-    if (soundMode == 'chime') {
+    if (voice.id == 'chime') {
       return const NotificationDetails(
         android: AndroidNotificationDetails(
-          'weerwi_prayers_chime',
+          'weerwi_prayers_chime_v2',
           'WeerWi Prières (Sonnerie douce)',
           channelDescription: 'Rappels sonores doux des horaires de prière',
           importance: Importance.max,
           priority: Priority.high,
           playSound: true,
+          sound: RawResourceAndroidNotificationSound('weerwi_adhan'),
         ),
-        iOS: DarwinNotificationDetails(presentSound: true),
+        iOS: DarwinNotificationDetails(presentSound: true, sound: 'weerwi_adhan.wav'),
       );
     }
-    return const NotificationDetails(
+
+    final rawKey = (isFajr && fajrSpecial) ? 'adhan_fajr' : voice.rawResource;
+    final chanLabel = (isFajr && fajrSpecial) ? 'Adhan Fajr (La Mecque)' : voice.nameFr;
+
+    return NotificationDetails(
       android: AndroidNotificationDetails(
-        'weerwi_prayers_adhan',
-        'WeerWi Prières (Appel mélodique)',
-        channelDescription: 'Alarmes exactes des 5 prières quotidiennes',
+        'weerwi_muezzin_$rawKey',
+        'WeerWi Adhan • $chanLabel',
+        channelDescription: 'Appel à la prière par $chanLabel',
         importance: Importance.max,
         priority: Priority.max,
         playSound: true,
-        sound: RawResourceAndroidNotificationSound('weerwi_adhan'),
+        sound: RawResourceAndroidNotificationSound(rawKey),
+        audioAttributesUsage: AudioAttributesUsage.alarm,
       ),
-      iOS: DarwinNotificationDetails(presentSound: true, sound: 'weerwi_adhan.wav'),
+      iOS: DarwinNotificationDetails(
+        presentSound: true,
+        sound: '$rawKey.wav',
+      ),
     );
   }
 
-  /// Programme les vraies alarmes natives Android/iOS sur les 7 prochains jours (app fermée incluse).
+  /// Programme les vraies alarmes natives Android/iOS sur les 7 prochains jours avec la voix du Muezzin choisi.
   static Future<int> syncNativeAlarms({
     required Map<String, dynamic> prayers,
     required Map<String, bool> enabled,
@@ -142,7 +164,8 @@ class PrayerReminderService {
     double? utcOffsetHours,
     String method = 'auto',
     String countryCode = 'SN',
-    String sound = 'adhan',
+    String sound = 'adhan_makkah',
+    bool fajrSpecial = true,
   }) async {
     if (kIsWeb) return 0;
     await _ensureInitialized();
@@ -156,15 +179,16 @@ class PrayerReminderService {
         'maghrib': 'Maghrib',
         'isha': 'Isha',
       };
-      final details = _detailsForSound(sound);
+      final voice = findMuezzinById(sound);
       final nowUtc = DateTime.now().toUtc();
-      final cityOffsetMin = utcOffsetHours != null ? (utcOffsetHours * 60.0).round() : DateTime.now().timeZoneOffset.inMinutes;
+      final cityOffsetMin =
+          utcOffsetHours != null ? (utcOffsetHours * 60.0).round() : DateTime.now().timeZoneOffset.inMinutes;
       final nowCityClock = nowUtc.add(Duration(minutes: cityOffsetMin));
       final int daysToSchedule = (lat != null && lon != null && utcOffsetHours != null) ? 7 : 1;
 
       for (int dayOffset = 0; dayOffset < daysToSchedule; dayOffset++) {
-        final dayDate = DateTime.utc(nowCityClock.year, nowCityClock.month, nowCityClock.day)
-            .add(Duration(days: dayOffset));
+        final dayDate =
+            DateTime.utc(nowCityClock.year, nowCityClock.month, nowCityClock.day).add(Duration(days: dayOffset));
         final Map<String, dynamic> dayPrayers = (dayOffset == 0)
             ? prayers
             : OfflineAstroEngine.computePrayerTimes(
@@ -186,7 +210,6 @@ class PrayerReminderService {
           final m = int.tryParse(parts[1]);
           if (h == null || m == null) continue;
 
-          // Instant UTC exact à partir de l'heure locale de la ville (indépendant du fuseau OS de l'appareil)
           final targetUtc = DateTime.utc(dayDate.year, dayDate.month, dayDate.day, h, m)
               .subtract(Duration(minutes: cityOffsetMin + leadMinutes));
           if (!targetUtc.isAfter(nowUtc.add(const Duration(seconds: 5)))) {
@@ -195,16 +218,20 @@ class PrayerReminderService {
 
           final scheduledTz = tz.TZDateTime.from(targetUtc, tz.UTC);
           final notifId = 500 + dayOffset * 10 + pIdx;
-          final title = lang == 'fr'
-              ? '🕌 ${names[key]} • $hhmm ($cityName)'
-              : '🕌 ${names[key]} • $hhmm ($cityName)';
+          final details = _detailsForMuezzin(
+            soundMode: voice.id,
+            isFajr: key == 'fajr',
+            fajrSpecial: fajrSpecial,
+          );
+          final muezzinNote = voice.isAdhanVoice ? ' • ${voice.title(lang)}' : '';
+          final title = '🕌 ${names[key]} • $hhmm ($cityName)';
           final body = leadMinutes > 0
               ? (lang == 'fr'
-                  ? '${names[key]} dans $leadMinutes min à $cityName ($hhmm).'
-                  : '${names[key]} in $leadMinutes min in $cityName ($hhmm).')
+                  ? '${names[key]} dans $leadMinutes min à $cityName ($hhmm)$muezzinNote.'
+                  : '${names[key]} in $leadMinutes min in $cityName ($hhmm)$muezzinNote.')
               : (lang == 'fr'
-                  ? 'C’est l’heure de la prière ${names[key]} à $cityName ($hhmm).'
-                  : 'It is time for ${names[key]} prayer in $cityName ($hhmm).');
+                  ? 'C’est l’heure de la prière ${names[key]} à $cityName ($hhmm)$muezzinNote.'
+                  : 'It is time for ${names[key]} prayer in $cityName ($hhmm)$muezzinNote.');
 
           await _plugin.zonedSchedule(
             notifId,
