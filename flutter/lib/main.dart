@@ -6879,87 +6879,83 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             }).toList(),
           ),
           const SizedBox(height: 12),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              // Petite icône discrète de téléchargement du PDF coloré des horaires de prière
-              Tooltip(
-                message: _tr('Télécharger le PDF des horaires de prière', 'Download Prayer Times PDF'),
+          Builder(builder: (_) {
+            Widget goldPill({
+              required String tooltip,
+              required VoidCallback? onTap,
+              required Widget leading,
+              required String label,
+            }) {
+              return Tooltip(
+                message: tooltip,
                 child: InkWell(
-                  borderRadius: BorderRadius.circular(18),
-                  onTap: _downloadingPrayerPdf ? null : _downloadPrayersPdf,
-                  child: Container(
-                    width: 28,
-                    height: 28,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: kCyan.withOpacity(0.14),
-                      shape: BoxShape.circle,
-                      border: Border.all(color: kCyan.withOpacity(0.55)),
-                    ),
-                    child: _downloadingPrayerPdf
-                        ? const SizedBox(
-                            width: 12,
-                            height: 12,
-                            child: CircularProgressIndicator(strokeWidth: 1.8, color: kCyan),
-                          )
-                        : const Icon(Icons.download_rounded, size: 15, color: kCyan),
-                  ),
-                ),
-              ),
-              Tooltip(
-                message: _tr('Rappels Prières & Méthode', 'Prayer Alarms & Method'),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(18),
-                  onTap: () => setState(() => _modal = _PhoneModal.prayerSettings),
-                  child: Container(
-                    width: 28,
-                    height: 28,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: kGreen.withOpacity(0.15),
-                      shape: BoxShape.circle,
-                      border: Border.all(color: kGreen.withOpacity(0.55)),
-                    ),
-                    child: const Icon(Icons.notifications_active_rounded, size: 14, color: kGreen),
-                  ),
-                ),
-              ),
-              if (qDeg != null) ...[
-                InkWell(
                   borderRadius: BorderRadius.circular(20),
-                  onTap: () {
-                    if (kIsWeb) {
-                      QiblaWebSensor.start(_onCompassHeading);
-                    }
-                    setState(() => _modal = _PhoneModal.qiblaFinder);
-                  },
+                  onTap: onTap,
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5.5),
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                     decoration: BoxDecoration(
                       gradient: const LinearGradient(colors: [kGoldDeep, kGold]),
                       borderRadius: BorderRadius.circular(20),
                       boxShadow: [BoxShadow(color: kGold.withOpacity(0.32), blurRadius: 10)],
                     ),
-                    child: const Row(
+                    child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text('🕋', style: TextStyle(fontSize: 13)),
-                        SizedBox(width: 4),
+                        leading,
+                        const SizedBox(width: 4),
                         Text(
-                          'Qibla',
-                          style: TextStyle(color: kInk, fontSize: 11.5, fontWeight: FontWeight.w900),
+                          label,
+                          style: const TextStyle(color: kInk, fontSize: 11.5, fontWeight: FontWeight.w900),
                         ),
-                        SizedBox(width: 2),
-                        Icon(Icons.explore_rounded, size: 13, color: kInk),
                       ],
                     ),
                   ),
                 ),
+              );
+            }
+
+            return Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                // Gauche : Téléchargement du PDF coloré des horaires de prière
+                goldPill(
+                  tooltip: _tr('Télécharger le PDF des horaires de prière', 'Download Prayer Times PDF'),
+                  onTap: _downloadingPrayerPdf ? null : _downloadPrayersPdf,
+                  leading: _downloadingPrayerPdf
+                      ? const SizedBox(
+                          width: 13,
+                          height: 13,
+                          child: CircularProgressIndicator(strokeWidth: 1.8, color: kInk),
+                        )
+                      : const Icon(Icons.download_rounded, size: 15, color: kInk),
+                  label: _tr('Téléchargement', 'Download'),
+                ),
+                // Milieu : Méthode (rappels & méthode de calcul)
+                goldPill(
+                  tooltip: _tr('Rappels Prières & Méthode', 'Prayer Alarms & Method'),
+                  onTap: () => setState(() => _modal = _PhoneModal.prayerSettings),
+                  leading: const Icon(Icons.notifications_active_rounded, size: 15, color: kInk),
+                  label: _tr('Méthode', 'Method'),
+                ),
+                // Droite : Qibla
+                if (qDeg != null)
+                  goldPill(
+                    tooltip: 'Qibla',
+                    onTap: () {
+                      if (kIsWeb) {
+                        QiblaWebSensor.start(_onCompassHeading);
+                      }
+                      setState(() => _modal = _PhoneModal.qiblaFinder);
+                    },
+                    leading: const Text('🕋', style: TextStyle(fontSize: 13)),
+                    label: 'Qibla',
+                  )
+                else
+                  const SizedBox(width: 1),
               ],
-            ],
-          ),
+            );
+          }),
         ],
       ),
     );
