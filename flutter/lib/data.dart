@@ -886,4 +886,42 @@ class Api {
         .timeout(const Duration(seconds: 20));
     return _decode(r);
   }
+
+  static Future<Map<String, dynamic>> observatoryCountryZoom({
+    required String countryCode,
+    String? dateIso,
+    String criterion = 'odeh',
+    String lang = 'fr',
+  }) async {
+    final q = <String, String>{
+      'country_code': countryCode,
+      'criterion': criterion,
+      'lang': lang,
+    };
+    if (dateIso != null && dateIso.isNotEmpty) q['date'] = dateIso;
+    final r = await http.get(buildUri('/observatory/country-zoom', q)).timeout(const Duration(seconds: 25));
+    return _decode(r);
+  }
+
+  static Future<Map<String, dynamic>> observatoryRegionZoom({
+    required String countryCode,
+    required String region,
+    double? lat,
+    double? lon,
+    String? dateIso,
+    String criterion = 'odeh',
+    String lang = 'fr',
+  }) async {
+    final q = <String, String>{
+      'country_code': countryCode,
+      'region': region,
+      'criterion': criterion,
+      'lang': lang,
+    };
+    if (lat != null) q['lat'] = lat.toStringAsFixed(4);
+    if (lon != null) q['lon'] = lon.toStringAsFixed(4);
+    if (dateIso != null && dateIso.isNotEmpty) q['date'] = dateIso;
+    final r = await http.get(buildUri('/observatory/region-zoom', q)).timeout(const Duration(seconds: 25));
+    return _decode(r);
+  }
 }

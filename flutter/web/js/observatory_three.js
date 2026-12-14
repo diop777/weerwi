@@ -114,34 +114,71 @@
     var w = canvas.width, h = canvas.height, ctx = canvas.getContext('2d');
     ctx.clearRect(0, 0, w, h);
 
-    // 1. Zones de visibilité (grille 4°×5° → dégradés continus par interpolation bilinéaire + flou)
+    // 1. Zones de visibilité (aura océanique douce + coloration vive découpée sur les continents & 195 pays)
     var grid = st && st.grid;
     if (st && st.showVisibility !== false && grid) {
       var zones = st.criterion === 'yallop' ? grid.yallop : grid.odeh;
       if (zones && zones.length === grid.rows * grid.cols) {
-        var small = document.createElement('canvas');
-        small.width = grid.cols; small.height = grid.rows;
-        var sctx = small.getContext('2d');
-        var img = sctx.createImageData(grid.cols, grid.rows);
+        var smallOcean = document.createElement('canvas');
+        smallOcean.width = grid.cols; smallOcean.height = grid.rows;
+        var octx = smallOcean.getContext('2d');
+        var oImg = octx.createImageData(grid.cols, grid.rows);
+
+        var smallLand = document.createElement('canvas');
+        smallLand.width = grid.cols; smallLand.height = grid.rows;
+        var lctx = smallLand.getContext('2d');
+        var lImg = lctx.createImageData(grid.cols, grid.rows);
+
         for (var r = 0; r < grid.rows; r++) {
           var row = grid.rows - 1 - r; // nord en haut
+          // Adoucit progressivement les bords nord/sud pour éviter toute bande horizontale franche sur les océans
+          var edgeDist = Math.min(r, grid.rows - 1 - r);
+          var latFeather = Math.min(1.0, (edgeDist + 0.4) / 3.5);
           for (var c = 0; c < grid.cols; c++) {
             var z = zones.charCodeAt(r * grid.cols + c), o = (row * grid.cols + c) * 4;
-            var col = z === 65 ? [16, 205, 135, 205] : z === 66 ? [250, 204, 21, 190] : z === 67 ? [249, 115, 22, 175] : [0, 0, 0, 0];
-            img.data[o] = col[0]; img.data[o + 1] = col[1]; img.data[o + 2] = col[2]; img.data[o + 3] = col[3];
+            var rgb = z === 65 ? [16, 205, 135] : z === 66 ? [250, 204, 21] : z === 67 ? [56, 189, 248] : [0, 0, 0];
+            var aLand = z === 65 ? 168 : z === 66 ? 162 : z === 67 ? 150 : 0;
+            var aOcean = Math.round(aLand * 0.22 * latFeather);
+            oImg.data[o] = rgb[0]; oImg.data[o + 1] = rgb[1]; oImg.data[o + 2] = rgb[2]; oImg.data[o + 3] = aOcean;
+            lImg.data[o] = rgb[0]; lImg.data[o + 1] = rgb[1]; lImg.data[o + 2] = rgb[2]; lImg.data[o + 3] = Math.round(aLand * (0.55 + 0.45 * latFeather));
           }
         }
-        sctx.putImageData(img, 0, 0);
+        octx.putImageData(oImg, 0, 0);
+        lctx.putImageData(lImg, 0, 0);
+
         var latTop = grid.lat_start + (grid.rows - 0.5) * grid.lat_step;
         var latBot = grid.lat_start - 0.5 * grid.lat_step;
         var lonW = grid.lon_start - 0.5 * grid.lon_step;
         var lonE = grid.lon_start + (grid.cols - 0.5) * grid.lon_step;
         var x0 = ((lonW + 180) / 360) * w, x1 = ((lonE + 180) / 360) * w;
         var y0 = ((90 - latTop) / 180) * h, y1 = ((90 - latBot) / 180) * h;
+
         ctx.save();
         ctx.imageSmoothingEnabled = true;
         if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
-        [-w, 0, w].forEach(function (dx) { ctx.drawImage(small, x0 + dx, y0, x1 - x0, y1 - y0); });
+        [-w, 0, w].forEach(function (dx) { ctx.drawImage(smallOcean, x0 + dx, y0, x1 - x0, y1 - y0); });
+
+        // Découpe exacte sur les continents/pays pour que les océans gardent leur bleu profond spatial
+        if (geo && geo.features) {
+          ctx.beginPath();
+          geo.features.forEach(function (f) {
+            var g = f.geometry;
+            if (!g) return;
+            var polys = g.type === 'Polygon' ? [g.coordinates] : (g.type === 'MultiPolygon' ? g.coordinates : []);
+            for (var p = 0; p < polys.length; p++) {
+              for (var ri = 0; ri < polys[p].length; ri++) {
+                var ring = polys[p][ri];
+                for (var k = 0; k < ring.length; k++) {
+                  var px = ((ring[k][0] + 180) / 360) * w, py = ((90 - ring[k][1]) / 180) * h;
+                  if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+                }
+                ctx.closePath();
+              }
+            }
+          });
+          ctx.clip();
+          [-w, 0, w].forEach(function (dx) { ctx.drawImage(smallLand, x0 + dx, y0, x1 - x0, y1 - y0); });
+        }
         ctx.restore();
       }
     }
@@ -158,18 +195,21 @@
       ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(w, gy); ctx.stroke();
     });
 
-    // 3. Frontières des pays + pays sélectionné
+    // 3. Frontières des pays + pays sélectionné (tracé haute précision style atlas spatial)
     if (geo && geo.features) {
       var sel = (st && st.selectedCountryCode) || '';
+      var isPlan = st && st.viewMode === 'planisphere';
       ctx.lineJoin = 'round';
       geo.features.forEach(function (f) {
         var iso = (f.properties && f.properties.iso_a2) || '';
         tracePolys(ctx, f.geometry, w, h);
         if (iso === sel) {
-          ctx.fillStyle = 'rgba(255,213,107,0.28)'; ctx.fill();
-          ctx.strokeStyle = 'rgba(255,213,107,0.95)'; ctx.lineWidth = 2.0; ctx.stroke();
+          ctx.fillStyle = 'rgba(255,213,107,0.34)'; ctx.fill();
+          ctx.strokeStyle = 'rgba(255,224,125,1.0)'; ctx.lineWidth = isPlan ? 3.2 : 2.4; ctx.stroke();
         } else {
-          ctx.strokeStyle = 'rgba(235,245,255,0.36)'; ctx.lineWidth = 0.75; ctx.stroke();
+          ctx.strokeStyle = isPlan ? 'rgba(210,238,255,0.58)' : 'rgba(235,245,255,0.38)';
+          ctx.lineWidth = isPlan ? 1.15 : 0.85;
+          ctx.stroke();
         }
       });
     }
@@ -226,6 +266,95 @@
     ' float i = pow(max(0.0, 0.66 - dot(vNv, vec3(0.0, 0.0, 1.0))), 2.4);',
     ' float sunF = 0.30 + 0.70 * smoothstep(-0.35, 0.55, dot(normalize(vNw), normalize(sunDir)));',
     ' gl_FragColor = vec4(vec3(0.32, 0.64, 1.0) * i * 1.7 * sunF, i * sunF);',
+    '}'
+  ].join('\n');
+
+  // Shader dédié au Planisphère 3D Horizontal : conserve l'éclairage sphérique réel (terminateur jour/nuit + villes nocturnes)
+  var PLAN_RX = 2.68, PLAN_RZ = 1.38;
+  function latLonToPlanXZ(latDeg, lonDeg) {
+    var uLat = Math.max(-1, Math.min(1, latDeg / 90));
+    var uLon = Math.max(-1, Math.min(1, lonDeg / 180));
+    var wLat = Math.sqrt(Math.max(0.015, 1.0 - 0.965 * uLat * uLat));
+    var x = uLon * PLAN_RX * wLat;
+    var z = -uLat * PLAN_RZ;
+    var y = 0.055 * (1.0 - 0.50 * (uLon * uLon + uLat * uLat));
+    return new THREE.Vector3(x, y, z);
+  }
+  function planXZToLatLon(x, z) {
+    var uLat = Math.max(-1, Math.min(1, -z / PLAN_RZ));
+    var wLat = Math.sqrt(Math.max(0.015, 1.0 - 0.965 * uLat * uLat));
+    var uLon = x / (PLAN_RX * wLat);
+    if (Math.abs(uLon) > 1.03 || Math.abs(-z / PLAN_RZ) > 1.03) return null;
+    uLon = Math.max(-1, Math.min(1, uLon));
+    return { lat: uLat * 90.0, lon: uLon * 180.0 };
+  }
+  function buildPlanisphereGeometry(cols, rows) {
+    var g = new THREE.BufferGeometry();
+    var vCount = (cols + 1) * (rows + 1);
+    var pos = new Float32Array(vCount * 3);
+    var sphN = new Float32Array(vCount * 3);
+    var uvs = new Float32Array(vCount * 2);
+    var indices = [];
+    var k = 0, uk = 0;
+    for (var j = 0; j <= rows; j++) {
+      var v = j / rows; // 0 = Sud (-90°), 1 = Nord (+90°)
+      var latDeg = -90 + 180 * v;
+      var phi = latDeg * Math.PI / 180;
+      for (var i = 0; i <= cols; i++) {
+        var u = i / cols; // 0 = -180°, 1 = +180°
+        var lonDeg = -180 + 360 * u;
+        var lam = lonDeg * Math.PI / 180;
+        var p = latLonToPlanXZ(latDeg, lonDeg);
+        pos[k] = p.x; pos[k + 1] = p.y; pos[k + 2] = p.z;
+        sphN[k] = Math.cos(phi) * Math.cos(lam);
+        sphN[k + 1] = Math.sin(phi);
+        sphN[k + 2] = -Math.cos(phi) * Math.sin(lam);
+        k += 3;
+        uvs[uk] = u; uvs[uk + 1] = v; uk += 2;
+      }
+    }
+    for (var r = 0; r < rows; r++) {
+      for (var c = 0; c < cols; c++) {
+        var a = r * (cols + 1) + c, b = a + 1, d = a + (cols + 1), e = d + 1;
+        indices.push(a, d, b, b, d, e);
+      }
+    }
+    g.setIndex(indices);
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('sphNormal', new THREE.BufferAttribute(sphN, 3));
+    g.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    g.computeVertexNormals();
+    return g;
+  }
+
+  var PLAN_VS = [
+    'attribute vec3 sphNormal;',
+    'varying vec2 vUv; varying vec3 vSphN; varying vec3 vP;',
+    'void main(){ vUv = uv; vSphN = normalize(sphNormal);',
+    ' vec4 wp = modelMatrix * vec4(position, 1.0); vP = wp.xyz;',
+    ' gl_Position = projectionMatrix * viewMatrix * wp; }'
+  ].join('\n');
+
+  var PLAN_FS = [
+    'uniform sampler2D dayMap; uniform sampler2D nightMap; uniform sampler2D specMap; uniform sampler2D overlayMap;',
+    'uniform vec3 sunDir; uniform float hasNight; uniform float hasSpec; uniform float overlayOpacity;',
+    'varying vec2 vUv; varying vec3 vSphN; varying vec3 vP;',
+    'void main(){',
+    ' vec3 n = normalize(vSphN); vec3 L = normalize(sunDir);',
+    ' float d = dot(n, L);',
+    ' float dayMix = smoothstep(-0.14, 0.18, d);',
+    ' vec3 day = texture2D(dayMap, vUv).rgb;',
+    ' vec3 lit = day * (0.42 + 0.85 * clamp(d, 0.0, 1.0));',
+    ' vec3 lights = texture2D(nightMap, vUv).rgb * hasNight;',
+    ' vec3 night = day * 0.34 + lights * vec3(1.0, 0.82, 0.50) * 1.45;',
+    ' vec3 col = mix(night, lit, dayMix);',
+    ' col += vec3(0.98, 0.48, 0.14) * exp(-pow(d / 0.09, 2.0)) * 0.20;',
+    ' vec4 ov = texture2D(overlayMap, vUv);',
+    ' col = mix(col, ov.rgb, ov.a * overlayOpacity);',
+    ' float edgeX = abs(vUv.x * 2.0 - 1.0), edgeY = abs(vUv.y * 2.0 - 1.0);',
+    ' float rim = smoothstep(0.86, 1.0, max(edgeX, edgeY));',
+    ' col += vec3(0.24, 0.76, 1.0) * rim * 0.42;',
+    ' gl_FragColor = vec4(col, 1.0);',
     '}'
   ].join('\n');
 
@@ -294,7 +423,7 @@
     var baseTex = new THREE.CanvasTexture(baseCanvas);
 
     var overlayCanvas = document.createElement('canvas');
-    overlayCanvas.width = 1024; overlayCanvas.height = 512;
+    overlayCanvas.width = LOW_END ? 1024 : 2048; overlayCanvas.height = LOW_END ? 512 : 1024;
     var overlayTex = new THREE.CanvasTexture(overlayCanvas);
     overlayTex.anisotropy = maxAniso;
 
@@ -339,6 +468,64 @@
     pin.add(beam);
     earthGroup.add(pin);
 
+    // ── Groupe Planisphère 3D Horizontal (Carte Mondiale 3D avec Soleil, rayons lumineux et arche lunaire) ──
+    var planGroup = new THREE.Group();
+    planGroup.visible = true;
+    scene.add(planGroup);
+
+    var planMesh = new THREE.Mesh(
+      buildPlanisphereGeometry(LOW_END ? 72 : 108, LOW_END ? 48 : 72),
+      new THREE.ShaderMaterial({ uniforms: earthUniforms, vertexShader: PLAN_VS, fragmentShader: PLAN_FS, side: THREE.DoubleSide })
+    );
+    planGroup.add(planMesh);
+
+    // Anneau atmosphérique cyan lumineux autour du plateau mondial horizontal
+    (function addPlanRim() {
+      var rimPts = [];
+      var steps = 44;
+      for (var i = 0; i <= steps; i++) rimPts.push(latLonToPlanXZ(-90 + 180 * (i / steps), -180));
+      for (var j = 1; j <= steps; j++) rimPts.push(latLonToPlanXZ(90, -180 + 360 * (j / steps)));
+      for (var k = 1; k <= steps; k++) rimPts.push(latLonToPlanXZ(90 - 180 * (k / steps), 180));
+      for (var m = 1; m <= steps; m++) rimPts.push(latLonToPlanXZ(-90, 180 - 360 * (m / steps)));
+      var rimGeo = new THREE.BufferGeometry().setFromPoints(rimPts);
+      planGroup.add(new THREE.Line(rimGeo, new THREE.LineBasicMaterial({ color: 0x38BDF8, transparent: true, opacity: 0.92 })));
+      var outerPts = rimPts.map(function (v) { return new THREE.Vector3(v.x * 1.022, v.y - 0.015, v.z * 1.025); });
+      planGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(outerPts), new THREE.LineBasicMaterial({ color: 0x5CE1E6, transparent: true, opacity: 0.38 })));
+    })();
+
+    // Repère lumineux sur le Planisphère 3D Horizontal (faisceau vertical + halo doré)
+    var planPin = new THREE.Group();
+    var planPinGlow = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: glowTexture('rgba(255,244,190,1)', 'rgba(255,213,107,0.85)', 'rgba(56,189,248,0)'),
+      transparent: true, blending: THREE.AdditiveBlending, depthWrite: false
+    }));
+    planPinGlow.scale.set(0.20, 0.20, 1);
+    planPin.add(planPinGlow);
+    var planBeam = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.012, 0.012, 0.34, 10),
+      new THREE.MeshBasicMaterial({ color: 0x5CE1E6, transparent: true, opacity: 0.92 })
+    );
+    planBeam.position.y = 0.17;
+    planPin.add(planBeam);
+    planGroup.add(planPin);
+
+    // Arche orbitale pointillée de la Lune au-dessus de la carte mondiale 3D + faisceaux solaires dorés
+    var planMoonArc = new THREE.Line(
+      new THREE.BufferGeometry(),
+      new THREE.LineDashedMaterial({ color: 0x60A5FA, dashSize: 0.11, gapSize: 0.08, transparent: true, opacity: 0.68 })
+    );
+    planGroup.add(planMoonArc);
+
+    var planSunRaysGroup = new THREE.Group();
+    for (var ri = 0; ri < 6; ri++) {
+      var rLine = new THREE.Line(
+        new THREE.BufferGeometry(),
+        new THREE.LineDashedMaterial({ color: 0xFBBF24, dashSize: 0.16, gapSize: 0.10, transparent: true, opacity: 0.42 - ri * 0.04 })
+      );
+      planSunRaysGroup.add(rLine);
+    }
+    planGroup.add(planSunRaysGroup);
+
     // Lune
     var moonMat = new THREE.MeshStandardMaterial({ color: 0xC9C6C0, roughness: 1, metalness: 0 });
     var moon = new THREE.Mesh(new THREE.SphereGeometry(0.2725, 64, 48), moonMat);
@@ -351,8 +538,9 @@
     sunRay.visible = false; scene.add(sunRay);
 
     var inst = {
-      container: el, renderer: renderer, viewMode: 'globe',
-      yaw: -0.3, pitch: 0.22, distance: 3.55, tYaw: -0.3, tPitch: 0.22, tDistance: 3.55,
+      container: el, renderer: renderer, viewMode: 'planisphere',
+      yaw: 0.0, pitch: 0.62, distance: 5.55, tYaw: 0.0, tPitch: 0.62, tDistance: 5.55,
+      panX: 0.0, panZ: 0.08, tPanX: 0.0, tPanZ: 0.08,
       state: null, overlayKey: '', rafId: null, disposed: false
     };
 
@@ -378,13 +566,15 @@
       var v = geoToVec(lat, lon, 1.003);
       pin.position.copy(v);
       pin.lookAt(v.clone().multiplyScalar(2));
+      var pv = latLonToPlanXZ(lat, lon);
+      planPin.position.set(pv.x, pv.y + 0.01, pv.z);
     }
     placePin(14.69, -17.44);
 
     function apply() {
       var st = inst.state;
       if (!st) return;
-      var key = [st.date, st.criterion, st.showVisibility !== false ? 1 : 0, st.selectedCountryCode || '', geoJsonData ? 1 : 0,
+      var key = [st.viewMode, st.date, st.criterion, st.showVisibility !== false ? 1 : 0, st.selectedCountryCode || '', geoJsonData ? 1 : 0,
         st.grid ? (st.grid.odeh || '').length : 0].join('|');
       if (key !== inst.overlayKey) {
         inst.overlayKey = key;
@@ -395,6 +585,72 @@
 
       var c = st.celestial3d || {};
       var sunW, moonPos;
+      if (inst.viewMode === 'planisphere') {
+        earthGroup.visible = false;
+        planGroup.visible = true;
+        orbit.visible = false;
+        sunRay.visible = false;
+        earthUniforms.overlayOpacity.value = 0.92;
+
+        // Direction sphérique réelle du Soleil pour le terminateur jour/nuit sur la carte horizontale
+        var sgP = c.sun_geo_dir || [1, 0.1, 0];
+        sunW = new THREE.Vector3(sgP[0], sgP[1], sgP[2]).normalize();
+
+        // Soleil 3D lumineux en haut à gauche éclairant la zone subsolaire de la Terre horizontale
+        var subLat = typeof c.subsolar_lat === 'number' ? c.subsolar_lat : 0;
+        var subLon = typeof c.subsolar_lon === 'number' ? c.subsolar_lon : 0;
+        var subTarget = latLonToPlanXZ(subLat, subLon);
+        var sunPos3d = new THREE.Vector3(-2.15, 1.34, -0.76);
+        sunGroup.position.copy(sunPos3d);
+        sunGroup.scale.setScalar(0.58);
+
+        // Rayons solaires dorés convergents vers la région éclairée du planisphère
+        for (var ri = 0; ri < planSunRaysGroup.children.length; ri++) {
+          var rl = planSunRaysGroup.children[ri];
+          var spreadX = (ri - 2.5) * 0.42;
+          var spreadZ = ((ri % 3) - 1) * 0.24;
+          var tgt = new THREE.Vector3(
+            Math.max(-PLAN_RX * 0.85, Math.min(PLAN_RX * 0.85, subTarget.x * 0.55 + spreadX)),
+            0.06,
+            Math.max(-PLAN_RZ * 0.78, Math.min(PLAN_RZ * 0.78, subTarget.z * 0.55 + spreadZ))
+          );
+          rl.geometry.dispose();
+          rl.geometry = new THREE.BufferGeometry().setFromPoints([sunPos3d.clone(), tgt]);
+          rl.computeLineDistances();
+        }
+
+        // Arche orbitale 3D au-dessus du planisphère + Lune 3D positionnée selon sa longitude sub-lunaire réelle
+        var arcPts = [];
+        for (var ai = 0; ai <= 48; ai++) {
+          var tArc = ai / 48; // 0 (Ouest) -> 1 (Est)
+          var lonA = -165 + 330 * tArc;
+          var baseP = latLonToPlanXZ(10 * Math.sin(tArc * Math.PI), lonA);
+          var hArc = 0.15 + 1.22 * Math.sin(tArc * Math.PI);
+          arcPts.push(new THREE.Vector3(baseP.x * 0.94, hArc, baseP.z - 0.18 * Math.sin(tArc * Math.PI)));
+        }
+        planMoonArc.geometry.dispose();
+        planMoonArc.geometry = new THREE.BufferGeometry().setFromPoints(arcPts);
+        planMoonArc.computeLineDistances();
+
+        var mLon = typeof c.sublunar_lon === 'number' ? c.sublunar_lon : 25;
+        var tMoon = Math.max(0.12, Math.min(0.88, (mLon + 165) / 330));
+        var mBase = latLonToPlanXZ(10 * Math.sin(tMoon * Math.PI), -165 + 330 * tMoon);
+        var mHeight = 0.15 + 1.22 * Math.sin(tMoon * Math.PI);
+        moonPos = new THREE.Vector3(mBase.x * 0.94, mHeight, mBase.z - 0.18 * Math.sin(tMoon * Math.PI));
+        moon.scale.setScalar(1.08);
+        moon.position.copy(moonPos);
+        // Éclaire la sphère lunaire 3D depuis le Soleil 3D pour afficher sa phase réelle
+        var lightVec = sunPos3d.clone().sub(moonPos).normalize().multiplyScalar(40);
+        sunLight.position.copy(moonPos.clone().add(lightVec));
+        earthUniforms.sunDir.value.copy(sunW);
+        atmoUniforms.sunDir.value.copy(sunW);
+        return;
+      }
+
+      earthGroup.visible = true;
+      planGroup.visible = false;
+      sunGroup.scale.setScalar(1.0);
+
       if (inst.viewMode === 'system') {
         // Repère inertiel : la Terre tourne de l'angle sidéral réel (GMST)
         earthGroup.rotation.set(0, ((c.earth_spin_deg || 0) - (c.subsolar_lon != null ? 0 : 0)) * Math.PI / 180, 0);
@@ -456,19 +712,43 @@
       inst.yaw += (inst.tYaw - inst.yaw) * k;
       inst.pitch += (inst.tPitch - inst.pitch) * k;
       inst.distance += (inst.tDistance - inst.distance) * k;
-      camera.position.set(
-        inst.distance * Math.cos(inst.pitch) * Math.cos(inst.yaw),
-        inst.distance * Math.sin(inst.pitch),
-        -inst.distance * Math.cos(inst.pitch) * Math.sin(inst.yaw)
-      );
-      camera.lookAt(0, 0, 0);
+      inst.panX += (inst.tPanX - inst.panX) * k;
+      inst.panZ += (inst.tPanZ - inst.panZ) * k;
+      if (inst.viewMode === 'planisphere') {
+        var tx = inst.panX, tz = inst.panZ;
+        var aspectBoost = camera.aspect < 1.34 ? Math.min(1.56, 1.34 / Math.max(0.65, camera.aspect)) : 1.0;
+        var effD = inst.distance * aspectBoost;
+        camera.position.set(
+          tx + effD * Math.cos(inst.pitch) * Math.sin(inst.yaw),
+          effD * Math.sin(inst.pitch),
+          tz + effD * Math.cos(inst.pitch) * Math.cos(inst.yaw)
+        );
+        camera.lookAt(tx, 0.22, tz);
+      } else {
+        camera.position.set(
+          inst.distance * Math.cos(inst.pitch) * Math.cos(inst.yaw),
+          inst.distance * Math.sin(inst.pitch),
+          -inst.distance * Math.cos(inst.pitch) * Math.sin(inst.yaw)
+        );
+        camera.lookAt(0, 0, 0);
+      }
       // Taille du repère indépendante du zoom
       pinGlow.scale.setScalar(0.035 * inst.distance);
+      planPinGlow.scale.setScalar(0.036 * inst.distance);
       renderer.render(scene, camera);
-      if (Math.abs(inst.tYaw - inst.yaw) > 5e-4 || Math.abs(inst.tPitch - inst.pitch) > 5e-4 || Math.abs(inst.tDistance - inst.distance) > 1e-3) frame();
+      if (
+        Math.abs(inst.tYaw - inst.yaw) > 5e-4 ||
+        Math.abs(inst.tPitch - inst.pitch) > 5e-4 ||
+        Math.abs(inst.tDistance - inst.distance) > 1e-3 ||
+        Math.abs(inst.tPanX - inst.panX) > 5e-4 ||
+        Math.abs(inst.tPanZ - inst.panZ) > 5e-4
+      ) frame();
     }
 
-    function zoomLimits() { return inst.viewMode === 'system' ? [2.6, 16] : [1.45, 6.5]; }
+    function zoomLimits() {
+      if (inst.viewMode === 'planisphere') return [1.65, 8.2];
+      return inst.viewMode === 'system' ? [2.6, 16] : [1.45, 6.5];
+    }
     function setZoom(d) { var lim = zoomLimits(); inst.tDistance = Math.max(lim[0], Math.min(lim[1], d)); frame(); }
 
     // Interactions : 1 doigt = rotation, 2 doigts = zoom, tap = sélection du pays, molette = zoom
@@ -492,9 +772,21 @@
       var dx = e.clientX - lastX, dy = e.clientY - lastY;
       if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6) moved = true;
       lastX = e.clientX; lastY = e.clientY;
-      var f = 0.0055 * Math.min(1.4, inst.distance / 3.0);
-      inst.tYaw -= dx * f;
-      inst.tPitch = Math.max(-1.35, Math.min(1.35, inst.tPitch + dy * f));
+      if (inst.viewMode === 'planisphere') {
+        if (inst.distance < 4.6) {
+          // En vue rapprochée sur la carte horizontale, le glissement déplace librement la carte
+          var pf = 0.0024 * inst.distance;
+          inst.tPanX = Math.max(-2.2, Math.min(2.2, inst.tPanX - dx * pf));
+          inst.tPanZ = Math.max(-1.2, Math.min(1.2, inst.tPanZ - dy * pf));
+        } else {
+          inst.tYaw = Math.max(-0.68, Math.min(0.68, inst.tYaw - dx * 0.0042));
+          inst.tPitch = Math.max(0.28, Math.min(1.38, inst.tPitch + dy * 0.0045));
+        }
+      } else {
+        var f = 0.0055 * Math.min(1.4, inst.distance / 3.0);
+        inst.tYaw -= dx * f;
+        inst.tPitch = Math.max(-1.35, Math.min(1.35, inst.tPitch + dy * f));
+      }
       frame();
     });
     function end(e) {
@@ -502,10 +794,20 @@
       if (pointers.size > 0) return;
       var tap = dragging && !moved;
       dragging = false;
-      if (!tap || inst.viewMode !== 'globe') return;
+      if (!tap || (inst.viewMode !== 'globe' && inst.viewMode !== 'planisphere')) return;
       var rect = dom.getBoundingClientRect();
       var ray = new THREE.Raycaster();
       ray.setFromCamera(new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1), camera);
+      if (inst.viewMode === 'planisphere') {
+        var hitP = ray.intersectObject(planMesh, false);
+        if (!hitP.length) return;
+        var ptP = planMesh.worldToLocal(hitP[0].point.clone());
+        var ll = planXZToLatLon(ptP.x, ptP.z);
+        if (!ll) return;
+        var isoP = findCountryAtLatLon(ll.lat, ll.lon, inst.state && inst.state.countries);
+        if (isoP && typeof window.weerwiOnObservatoryCountryTap === 'function') window.weerwiOnObservatoryCountryTap(isoP, ll.lat, ll.lon);
+        return;
+      }
       var hit = ray.intersectObject(earthMesh, false);
       if (!hit.length) return;
       var lp = earthMesh.worldToLocal(hit[0].point.clone()).normalize();
@@ -522,13 +824,38 @@
       inst.state = st;
       if (st.viewMode && st.viewMode !== inst.viewMode) {
         inst.viewMode = st.viewMode;
-        inst.tDistance = inst.viewMode === 'system' ? 7.4 : 3.55;
-        if (inst.viewMode === 'system') inst.tPitch = 0.42;
+        if (inst.viewMode === 'planisphere') {
+          inst.tYaw = 0.0;
+          inst.tPitch = 0.62;
+          inst.tDistance = 5.55;
+          inst.tPanX = 0.0;
+          inst.tPanZ = 0.08;
+        } else if (inst.viewMode === 'system') {
+          inst.tDistance = 7.4;
+          inst.tPitch = 0.42;
+        } else {
+          inst.tDistance = 3.55;
+        }
       }
-      if (st.focusSelection && inst.viewMode === 'globe' && typeof st.selectedLat === 'number') {
-        inst.tYaw = st.selectedLon * Math.PI / 180;
-        inst.tPitch = Math.max(-1.1, Math.min(1.1, st.selectedLat * Math.PI / 180));
-        if (prevMode === inst.viewMode) inst.tDistance = Math.min(Math.max(inst.tDistance, 3.25), 3.55);
+      if (st.resetWorldView && inst.viewMode === 'planisphere') {
+        inst.tYaw = 0.0;
+        inst.tPitch = 0.62;
+        inst.tDistance = 5.55;
+        inst.tPanX = 0.0;
+        inst.tPanZ = 0.08;
+      } else if (st.focusSelection && typeof st.selectedLat === 'number') {
+        if (inst.viewMode === 'planisphere' && st.zoomOnPlanisphere) {
+          var pv = latLonToPlanXZ(st.selectedLat, st.selectedLon);
+          inst.tPanX = Math.max(-2.1, Math.min(2.1, pv.x * 0.85));
+          inst.tPanZ = Math.max(-1.05, Math.min(1.05, pv.z * 0.85));
+          inst.tPitch = 0.88;
+          inst.tYaw = 0.0;
+          inst.tDistance = 2.65;
+        } else if (inst.viewMode === 'globe') {
+          inst.tYaw = st.selectedLon * Math.PI / 180;
+          inst.tPitch = Math.max(-1.1, Math.min(1.1, st.selectedLat * Math.PI / 180));
+          if (prevMode === inst.viewMode) inst.tDistance = Math.min(Math.max(inst.tDistance, 3.25), 3.55);
+        }
       }
       apply();
       frame();

@@ -340,3 +340,31 @@ def test_observatory_3d_nasa_de421_and_13lang_notifications():
     assert len(obs_alerts) == 1
     assert obs_alerts[0]["action_tab"] == 4
     assert "3D" in obs_alerts[0]["title"] or "ثلاثي" in obs_alerts[0]["title"]
+
+
+def test_observatory_country_region_zoom_and_live_24h_sky_track():
+    # 1. Piste topocentrique 24h du ciel local (sky_day_track) + présence/absence Lune à l'heure exacte
+    rs = client.get("/observatory/state?utc_iso=2027-02-07T19:15:00Z&date=2027-02-07&country_code=SN&city=Dakar&lang=fr")
+    assert rs.status_code == 200
+    loc = rs.json()["selected_location"]
+    assert len(loc["sky_day_track"]) >= 80
+    assert loc["live_sky_at_utc"]["local_time_hm"] == "19:15"
+    assert isinstance(loc["live_sky_at_utc"]["moon_present"], bool)
+    assert loc["live_sky_at_utc"]["status_text"]
+
+    # 2. Zoom Pays -> Régions (Sénégal 14 régions + autres pays sur différents continents)
+    rc_sn = client.get("/observatory/country-zoom?country_code=SN&date=2027-02-07&criterion=odeh&lang=fr")
+    assert rc_sn.status_code == 200
+    cz_sn = rc_sn.json()
+    assert cz_sn["country_code"] == "SN"
+    assert cz_sn["region_count"] == 14
+    assert all(r["zone"] in ("A", "B", "C", "D") for r in cz_sn["regions"])
+
+    # 3. Zoom Région -> Quartiers, Communes & Villages (Dakar / Thiès)
+    rr_dk = client.get("/observatory/region-zoom?country_code=SN&region=Dakar&date=2027-02-07&criterion=odeh&lang=fr")
+    assert rr_dk.status_code == 200
+    rz_dk = rr_dk.json()
+    assert rz_dk["locality_count"] >= 20
+    names = {x["name"] for x in rz_dk["localities"]}
+    assert "Pointe des Almadies" in names or "Médina" in names
+    assert all(x["zone"] in ("A", "B", "C", "D") for x in rz_dk["localities"])

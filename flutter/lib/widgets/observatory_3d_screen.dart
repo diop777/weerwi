@@ -9,6 +9,7 @@ import '../cosmic.dart';
 import '../data.dart';
 import '../i18n.dart';
 import '../services/offline_astro.dart';
+import 'observatory_country_and_sky.dart';
 import 'observatory_webgl.dart';
 
 /// Polygone géographique simplifié d'un pays (Natural Earth GeoJSON) pour le rendu 3D natif Android/iOS & picking.
@@ -155,17 +156,30 @@ class _WeerWiObservatory3DScreenState extends State<WeerWiObservatory3DScreen> {
   late final String _webGlViewId;
 
   List<_CountryPoly> _worldPolys = const [];
+  List<CountryOutlinePoly> _outlinePolys = const [];
   Map<String, dynamic>? _stateData;
   Map<String, dynamic>? _hijriPresetData;
+  Map<String, dynamic>? _countryZoomData;
+  Map<String, dynamic>? _regionZoomData;
   bool _loading = true;
   bool _loadingPresets = false;
+  bool _loadingCountryZoom = false;
+  bool _loadingRegionZoom = false;
 
-  // Paramètres de scène 3D & caméra
-  String _viewMode = 'globe'; // 'globe' | 'system'
+  // Paramètres de scène 3D & caméra (par défaut : Carte Mondiale 3D Horizontale Soleil–Terre–Lune)
+  String _viewMode = 'planisphere'; // 'planisphere' | 'globe' | 'system'
   String _criterion = 'odeh'; // 'odeh' | 'yallop'
   bool _showVisibilityZones = true;
   bool _expandedStage = false;
-  bool _focusSelectionNext = true;
+  bool _focusSelectionNext = false;
+  bool _zoomOnPlanisphereNext = false;
+  bool _resetWorldViewNext = false;
+
+  // Navigation hiérarchique Pays -> Régions -> Quartiers & Villages (195 pays)
+  String _zoomLevel = 'country'; // 'country' | 'region'
+  String? _selectedRegionName;
+  double? _selectedRegionLat;
+  double? _selectedRegionLon;
 
   // Caméra 3D native (utilisée sur Android/iOS et en fond synchronisé sur Web)
   double _yaw = -0.30;
@@ -214,10 +228,18 @@ class _WeerWiObservatory3DScreenState extends State<WeerWiObservatory3DScreen> {
     _specialYear = now.year;
 
     _WorldGeoRepository.load().then((polys) {
-      if (mounted) setState(() => _worldPolys = polys);
+      if (mounted) {
+        setState(() {
+          _worldPolys = polys;
+          _outlinePolys = polys
+              .map((p) => CountryOutlinePoly(isoA2: p.isoA2, name: p.name, rings: p.rings))
+              .toList(growable: false);
+        });
+      }
     });
-    _fetchObservatoryState(focusOnCity: true);
+    _fetchObservatoryState(focusOnCity: false);
     _fetchHijriPresets(autoJump: false);
+    _fetchCountryZoom();
   }
 
   @override
@@ -226,6 +248,14 @@ class _WeerWiObservatory3DScreenState extends State<WeerWiObservatory3DScreen> {
     if (oldWidget.lang != widget.lang) {
       _fetchObservatoryState(focusOnCity: false);
       _fetchHijriPresets(autoJump: false);
+      _fetchCountryZoom();
+      if (_zoomLevel == 'region' && _selectedRegionName != null) {
+        _fetchRegionZoom(
+          regionName: _selectedRegionName!,
+          lat: _selectedRegionLat,
+          lon: _selectedRegionLon,
+        );
+      }
     }
   }
 
@@ -310,6 +340,52 @@ class _WeerWiObservatory3DScreenState extends State<WeerWiObservatory3DScreen> {
         };
         _loading = false;
       });
+    }
+  }
+
+  Future<void> _fetchCountryZoom({String? countryOverride}) async {
+    final cc = (countryOverride ?? _countryCode).toUpperCase();
+    setState(() => _loadingCountryZoom = true);
+    try {
+      final data = await Api.observatoryCountryZoom(
+        countryCode: cc,
+        dateIso: _isoDate(_obsDate),
+        criterion: _criterion,
+        lang: widget.lang,
+      );
+      if (!mounted) return;
+      setState(() {
+        _countryZoomData = data;
+        _loadingCountryZoom = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loadingCountryZoom = false);
+    }
+  }
+
+  Future<void> _fetchRegionZoom({
+    required String regionName,
+    double? lat,
+    double? lon,
+  }) async {
+    setState(() => _loadingRegionZoom = true);
+    try {
+      final data = await Api.observatoryRegionZoom(
+        countryCode: _countryCode,
+        region: regionName,
+        lat: lat,
+        lon: lon,
+        dateIso: _isoDate(_obsDate),
+        criterion: _criterion,
+        lang: widget.lang,
+      );
+      if (!mounted) return;
+      setState(() {
+        _regionZoomData = data;
+        _loadingRegionZoom = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loadingRegionZoom = false);
     }
   }
 
@@ -452,6 +528,10 @@ class _WeerWiObservatory3DScreenState extends State<WeerWiObservatory3DScreen> {
       _simUtc = baseDay.add(Duration(minutes: approxSunsetUtcMin));
     });
     _fetchObservatoryState(focusOnCity: false);
+    _fetchCountryZoom();
+    if (_zoomLevel == 'region' && _selectedRegionName != null) {
+      _fetchRegionZoom(regionName: _selectedRegionName!, lat: _selectedRegionLat, lon: _selectedRegionLon);
+    }
   }
 
   void _scheduleDebouncedApiSync() {
@@ -465,33 +545,101 @@ class _WeerWiObservatory3DScreenState extends State<WeerWiObservatory3DScreen> {
     final countries = ((_stateData?['countries'] as List?) ?? const []).cast<Map<String, dynamic>>();
     final match = countries.where((c) => (c['code'] as String?)?.toUpperCase() == isoCode.toUpperCase()).toList();
     if (match.isNotEmpty) {
-      _selectCountryEntry(match.first);
+      _selectCountryEntry(match.first, zoomPlanisphere: true);
     } else {
+      final cc = isoCode.toUpperCase();
       setState(() {
-        _countryCode = isoCode.toUpperCase();
+        _countryCode = cc;
         _cityName = '';
         _lat = tapLat;
         _lon = tapLon;
         _yaw = _lon * math.pi / 180.0;
         _pitch = (_lat * math.pi / 180.0).clamp(-1.15, 1.15);
+        _zoomLevel = 'country';
+        _selectedRegionName = null;
+        _regionZoomData = null;
+        _zoomOnPlanisphereNext = true;
       });
       _fetchObservatoryState(focusOnCity: true);
+      _fetchCountryZoom(countryOverride: cc);
     }
   }
 
-  void _selectCountryEntry(Map<String, dynamic> c) {
+  void _selectCountryEntry(Map<String, dynamic> c, {bool zoomPlanisphere = true}) {
     final cLat = (c['lat'] as num?)?.toDouble() ?? _lat;
     final cLon = (c['lon'] as num?)?.toDouble() ?? _lon;
+    final cc = ((c['code'] as String?) ?? _countryCode).toUpperCase();
     setState(() {
-      _countryCode = ((c['code'] as String?) ?? _countryCode).toUpperCase();
+      _countryCode = cc;
       _cityName = (c['city'] as String?) ?? '';
       _lat = cLat;
       _lon = cLon;
       _utcOffset = (c['tz'] as num?)?.toDouble() ?? 0.0;
       _yaw = _lon * math.pi / 180.0;
       _pitch = (_lat * math.pi / 180.0).clamp(-1.15, 1.15);
+      _zoomLevel = 'country';
+      _selectedRegionName = null;
+      _regionZoomData = null;
+      if (zoomPlanisphere) _zoomOnPlanisphereNext = true;
     });
     _fetchObservatoryState(focusOnCity: true);
+    _fetchCountryZoom(countryOverride: cc);
+  }
+
+  void _selectRegionOnCountryMap(Map<String, dynamic> regMap) {
+    final rName = (regMap['region'] as String?) ?? (regMap['region_id'] as String?) ?? '';
+    final rId = (regMap['region_id'] as String?) ?? rName;
+    final rCap = (regMap['capital'] as String?) ?? rName;
+    final rLat = (regMap['lat'] as num?)?.toDouble() ?? _lat;
+    final rLon = (regMap['lon'] as num?)?.toDouble() ?? _lon;
+    final rTz = (regMap['tz'] as num?)?.toDouble() ?? _utcOffset;
+    setState(() {
+      _zoomLevel = 'region';
+      _selectedRegionName = rName;
+      _selectedRegionLat = rLat;
+      _selectedRegionLon = rLon;
+      _cityName = rCap;
+      _lat = rLat;
+      _lon = rLon;
+      _utcOffset = rTz;
+      _yaw = _lon * math.pi / 180.0;
+      _pitch = (_lat * math.pi / 180.0).clamp(-1.15, 1.15);
+    });
+    _fetchRegionZoom(regionName: rId, lat: rLat, lon: rLon);
+    _fetchObservatoryState(focusOnCity: false);
+  }
+
+  void _selectLocalityInRegion(Map<String, dynamic> locMap) {
+    final lName = (locMap['name'] as String?) ?? _cityName;
+    final lLat = (locMap['lat'] as num?)?.toDouble() ?? _lat;
+    final lLon = (locMap['lon'] as num?)?.toDouble() ?? _lon;
+    final lTz = (locMap['tz'] as num?)?.toDouble() ?? _utcOffset;
+    final selCountry = (_stateData?['selected_country'] as Map<String, dynamic>?) ?? const {};
+    final countryName = (selCountry['name'] as String?) ?? _countryCode;
+    final flag = (selCountry['flag'] as String?) ?? '🌍';
+    setState(() {
+      _cityName = lName;
+      _lat = lLat;
+      _lon = lLon;
+      _utcOffset = lTz;
+      _yaw = _lon * math.pi / 180.0;
+      _pitch = (_lat * math.pi / 180.0).clamp(-1.15, 1.15);
+    });
+    _fetchObservatoryState(focusOnCity: false);
+    if (widget.onApplyCityToApp != null) {
+      widget.onApplyCityToApp!(
+        City(
+          lName,
+          countryName,
+          flag,
+          lLat,
+          lLon,
+          lTz,
+          _countryCode,
+          _selectedRegionName ?? lName,
+        ),
+      );
+    }
   }
 
   void _selectCityInCountry(Map<String, dynamic> cityMap) {
@@ -700,7 +848,11 @@ class _WeerWiObservatory3DScreenState extends State<WeerWiObservatory3DScreen> {
   Map<String, dynamic> _buildScenePayload() {
     final visMap = (_stateData?['visibility_map'] as Map<String, dynamic>?) ?? const {};
     final focus = _focusSelectionNext;
+    final zoomPlan = _zoomOnPlanisphereNext;
+    final resetWorld = _resetWorldViewNext;
     _focusSelectionNext = false;
+    _zoomOnPlanisphereNext = false;
+    _resetWorldViewNext = false;
     return {
       'viewMode': _viewMode,
       'date': _isoDate(_obsDate),
@@ -709,7 +861,9 @@ class _WeerWiObservatory3DScreenState extends State<WeerWiObservatory3DScreen> {
       'selectedCountryCode': _countryCode,
       'selectedLat': _lat,
       'selectedLon': _lon,
-      'focusSelection': focus,
+      'focusSelection': focus || zoomPlan,
+      'zoomOnPlanisphere': zoomPlan,
+      'resetWorldView': resetWorld,
       'celestial3d': _estimateLocalCelestial3d(_simUtc),
       'grid': visMap['grid'],
       'countries': _stateData?['countries'] ?? const [],
@@ -725,6 +879,9 @@ class _WeerWiObservatory3DScreenState extends State<WeerWiObservatory3DScreen> {
     final visMap = (_stateData?['visibility_map'] as Map<String, dynamic>?) ?? const {};
     final zCounts = (visMap['zone_counts'] as Map<String, dynamic>?) ?? const {};
     final countriesCatalog = ((_stateData?['countries'] as List?) ?? const []).cast<Map<String, dynamic>>();
+    final flag = (selLoc['flag'] as String?) ?? (selCountry['flag'] as String?) ?? '🌍';
+    final countryName = (selLoc['country'] as String?) ?? (selCountry['name'] as String?) ?? _countryCode;
+    final activeCityLabel = (selLoc['city'] as String?) ?? _cityName;
 
     final webGlWidget = ObservatoryWebGlBridge.buildView(
       viewId: _webGlViewId,
@@ -736,7 +893,7 @@ class _WeerWiObservatory3DScreenState extends State<WeerWiObservatory3DScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // 1. Scène Planétarium 3D Haute Définition avec HUD intégré (NASA Blue Marble + Lumières Nocturnes + Lune 3D)
+        // 1. Scène Planétarium 3D (Carte Mondiale 3D Horizontale Soleil–Terre–Lune + Globe 3D + Orbite 3D)
         _buildImmersivePlanetariumStage(webGlWidget, c3d, visMap, selLoc, selCountry, countriesCatalog, zCounts),
         const SizedBox(height: 12),
 
@@ -744,15 +901,66 @@ class _WeerWiObservatory3DScreenState extends State<WeerWiObservatory3DScreen> {
         _buildTimeConsoleCard(),
         const SizedBox(height: 12),
 
-        // 3. Station Géographique Active : 195 Pays (5 Continents) & Villes Réelles
+        // 3. Simulateur du Ciel Local à l'Heure Exacte (présence ou absence de la Lune dans la localité active)
+        ObservatoryLocalHorizonSkyCard(
+          lang: widget.lang,
+          criterion: _criterion,
+          localityName: activeCityLabel,
+          countryName: countryName,
+          flag: flag,
+          utcOffset: _utcOffset,
+          simUtc: _simUtc,
+          selectedLocation: selLoc,
+          celestial3d: c3d,
+          onScrubUtcMinutes: _scrubHourOfDay,
+        ),
+        const SizedBox(height: 12),
+
+        // 4. Zoom Cartographique Interactif : Pays → Régions → Quartiers & Villages (195 Pays)
+        ObservatoryCountryRegionZoomCard(
+          lang: widget.lang,
+          criterion: _criterion,
+          countryCode: _countryCode,
+          countryName: countryName,
+          flag: flag,
+          activeLocalityName: activeCityLabel,
+          activeLat: _lat,
+          activeLon: _lon,
+          worldPolys: _outlinePolys,
+          countryZoomData: _countryZoomData,
+          regionZoomData: _regionZoomData,
+          loadingCountry: _loadingCountryZoom,
+          loadingRegion: _loadingRegionZoom,
+          zoomLevel: _zoomLevel,
+          selectedRegionName: _selectedRegionName,
+          onBackToWorld: () {
+            setState(() {
+              _zoomLevel = 'country';
+              _selectedRegionName = null;
+              _resetWorldViewNext = true;
+              _zoom = 1.0;
+            });
+          },
+          onBackToCountry: () {
+            setState(() {
+              _zoomLevel = 'country';
+              _selectedRegionName = null;
+            });
+          },
+          onSelectRegion: _selectRegionOnCountryMap,
+          onSelectLocality: _selectLocalityInRegion,
+        ),
+        const SizedBox(height: 12),
+
+        // 5. Station Géographique Active : 195 Pays (5 Continents) & Villes Réelles
         _buildActiveStationCard(selCountry, selLoc, cities),
         const SizedBox(height: 12),
 
-        // 4. Préparation Spéciale Hilal : Ramadan • Chawwal • Dhul Hijja (Conjonction DE421 & 3 Soirées)
+        // 6. Préparation Spéciale Hilal : Ramadan • Chawwal • Dhul Hijja (Conjonction DE421 & 3 Soirées)
         _buildSpecialHijriPlannerCard(),
         const SizedBox(height: 12),
 
-        // 5. Verdict Scientifique & Tableau Complet des Paramètres (Odeh, Yallop, ARCL, W, Couchers)
+        // 7. Verdict Scientifique & Tableau Complet des Paramètres (Odeh, Yallop, ARCL, W, Couchers)
         _buildScientificTelemetryDashboard(selLoc, c3d),
       ],
     );
@@ -842,7 +1050,7 @@ class _WeerWiObservatory3DScreenState extends State<WeerWiObservatory3DScreen> {
                   ],
                 ),
                 const SizedBox(height: 9),
-                // Sélecteur segmenté professionnel : Globe 3D vs Système Soleil–Terre–Lune 3D
+                // Sélecteur segmenté 3 modes : Carte Mondiale 3D Horizontale • Globe 3D • Orbite 3D
                 Container(
                   padding: const EdgeInsets.all(3),
                   decoration: BoxDecoration(
@@ -854,9 +1062,20 @@ class _WeerWiObservatory3DScreenState extends State<WeerWiObservatory3DScreen> {
                     children: [
                       Expanded(
                         child: _segmentedTab(
+                          active: _viewMode == 'planisphere',
+                          icon: Icons.map_rounded,
+                          label: _tr('Carte 3D', '3D Map'),
+                          onTap: () => setState(() {
+                            _viewMode = 'planisphere';
+                            _resetWorldViewNext = true;
+                          }),
+                        ),
+                      ),
+                      Expanded(
+                        child: _segmentedTab(
                           active: _viewMode == 'globe',
                           icon: Icons.public_rounded,
-                          label: _tr('Globe Terrestre 3D', '3D Earth Globe'),
+                          label: _tr('Globe 3D', '3D Globe'),
                           onTap: () => setState(() => _viewMode = 'globe'),
                         ),
                       ),
@@ -864,7 +1083,7 @@ class _WeerWiObservatory3DScreenState extends State<WeerWiObservatory3DScreen> {
                         child: _segmentedTab(
                           active: _viewMode == 'system',
                           icon: Icons.blur_circular_rounded,
-                          label: _tr('Soleil – Terre – Lune', 'Sun – Earth – Moon'),
+                          label: _tr('Orbite 3D', '3D Orbit'),
                           onTap: () => setState(() => _viewMode = 'system'),
                         ),
                       ),
@@ -1056,12 +1275,19 @@ class _WeerWiObservatory3DScreenState extends State<WeerWiObservatory3DScreen> {
                       const SizedBox(height: 6),
                       _stageToolBtn(
                         icon: Icons.my_location_rounded,
-                        tooltip: _tr('Centrer sur la ville', 'Center on city'),
+                        tooltip: _viewMode == 'planisphere'
+                            ? _tr('Vue mondiale complète (5 continents)', 'Full 5-continent world view')
+                            : _tr('Centrer sur la ville', 'Center on city'),
                         onTap: () {
                           setState(() {
-                            _yaw = _lon * math.pi / 180.0;
-                            _pitch = (_lat * math.pi / 180.0).clamp(-1.15, 1.15);
-                            _focusSelectionNext = true;
+                            if (_viewMode == 'planisphere') {
+                              _resetWorldViewNext = true;
+                              _zoom = 1.0;
+                            } else {
+                              _yaw = _lon * math.pi / 180.0;
+                              _pitch = (_lat * math.pi / 180.0).clamp(-1.15, 1.15);
+                              _focusSelectionNext = true;
+                            }
                           });
                         },
                       ),
@@ -1076,11 +1302,16 @@ class _WeerWiObservatory3DScreenState extends State<WeerWiObservatory3DScreen> {
                   right: 54,
                   child: IgnorePointer(
                     child: Text(
-                      _viewMode == 'globe'
-                          ? _tr('Glissez pour tourner • Pincez pour zoomer • Touchez un pays', 'Drag to rotate • Pinch to zoom • Tap any country')
-                          : _tr('Orbite réelle 28 jours • Rotation terrestre GMST • Éclairage solaire exact', 'True 28-day lunar orbit • GMST Earth spin • Real solar lighting'),
+                      _viewMode == 'planisphere'
+                          ? _tr(
+                              'Carte Mondiale 3D Horizontale • Cliquez sur un pays pour zoomer sur ses régions & son ciel',
+                              '3D Horizontal World Map • Tap any country to zoom into its regions & local sky',
+                            )
+                          : (_viewMode == 'globe'
+                              ? _tr('Glissez pour tourner • Pincez pour zoomer • Touchez un pays', 'Drag to rotate • Pinch to zoom • Tap any country')
+                              : _tr('Orbite réelle 28 jours • Rotation terrestre GMST • Éclairage solaire exact', 'True 28-day lunar orbit • GMST Earth spin • Real solar lighting')),
                       style: TextStyle(
-                        color: Colors.white.withOpacity(0.65),
+                        color: Colors.white.withOpacity(0.68),
                         fontSize: 10,
                         fontWeight: FontWeight.w600,
                         shadows: const [Shadow(color: Colors.black, blurRadius: 6)],
@@ -1112,11 +1343,27 @@ class _WeerWiObservatory3DScreenState extends State<WeerWiObservatory3DScreen> {
                     _criterionChip('Odeh (2004)', _criterion == 'odeh', () {
                       setState(() => _criterion = 'odeh');
                       _fetchObservatoryState(focusOnCity: false);
+                      _fetchCountryZoom();
+                      if (_zoomLevel == 'region' && _selectedRegionName != null) {
+                        _fetchRegionZoom(
+                          regionName: _selectedRegionName!,
+                          lat: _selectedRegionLat,
+                          lon: _selectedRegionLon,
+                        );
+                      }
                     }),
                     const SizedBox(width: 6),
                     _criterionChip('Yallop (1997)', _criterion == 'yallop', () {
                       setState(() => _criterion = 'yallop');
                       _fetchObservatoryState(focusOnCity: false);
+                      _fetchCountryZoom();
+                      if (_zoomLevel == 'region' && _selectedRegionName != null) {
+                        _fetchRegionZoom(
+                          regionName: _selectedRegionName!,
+                          lat: _selectedRegionLat,
+                          lon: _selectedRegionLon,
+                        );
+                      }
                     }),
                   ],
                 ),
@@ -2024,6 +2271,17 @@ class ObservatoryNative3DPainter extends CustomPainter {
     required this.selectedLon,
   });
 
+  static Offset _planProject(double lat, double lon, Size size, double zoom) {
+    final cx = size.width * 0.5;
+    final cy = size.height * 0.58;
+    final rx = size.width * 0.44 * zoom.clamp(0.75, 2.5);
+    final ry = size.height * 0.27 * zoom.clamp(0.75, 2.5);
+    final uLat = (lat / 90.0).clamp(-1.0, 1.0);
+    final uLon = (lon / 180.0).clamp(-1.0, 1.0);
+    final wLat = math.sqrt(math.max(0.08, 1.0 - 0.70 * uLat * uLat));
+    return Offset(cx + uLon * rx * wLat, cy - uLat * ry);
+  }
+
   static (double, double)? hitTestLatLon({
     required Offset tapLocal,
     required Size size,
@@ -2032,6 +2290,19 @@ class ObservatoryNative3DPainter extends CustomPainter {
     required double zoom,
     required String viewMode,
   }) {
+    if (viewMode == 'planisphere') {
+      final cx = size.width * 0.5;
+      final cy = size.height * 0.58;
+      final rx = size.width * 0.44 * zoom.clamp(0.75, 2.5);
+      final ry = size.height * 0.27 * zoom.clamp(0.75, 2.5);
+      final uLat = ((cy - tapLocal.dy) / math.max(1.0, ry));
+      if (uLat.abs() > 1.04) return null;
+      final cLat = uLat.clamp(-1.0, 1.0);
+      final wLat = math.sqrt(math.max(0.08, 1.0 - 0.70 * cLat * cLat));
+      final uLon = (tapLocal.dx - cx) / math.max(1.0, rx * wLat);
+      if (uLon.abs() > 1.04) return null;
+      return (cLat * 90.0, uLon.clamp(-1.0, 1.0) * 180.0);
+    }
     final cx = size.width * 0.5;
     final cy = size.height * 0.50;
     final baseR = (viewMode == 'system' ? size.shortestSide * 0.17 : size.shortestSide * 0.37) * zoom;
@@ -2105,7 +2376,9 @@ class ObservatoryNative3DPainter extends CustomPainter {
     final sx = sGeo[0].toDouble(), sy = sGeo[1].toDouble(), sz = sGeo[2].toDouble();
     final sProj = _projectWorld(sx, sy, sz);
 
-    if (viewMode == 'system') {
+    if (viewMode == 'planisphere') {
+      _paintPlanisphere3D(canvas, size, sProj);
+    } else if (viewMode == 'system') {
       _paintOrbitalSystem(canvas, size, center, earthR, sProj, (sx, sy, sz));
     } else {
       _paintEarthGlobe(canvas, center, earthR, sProj, (sx, sy, sz));
@@ -2113,6 +2386,154 @@ class ObservatoryNative3DPainter extends CustomPainter {
       final mProj = _projectWorld(mGeo[0].toDouble(), mGeo[1].toDouble(), mGeo[2].toDouble());
       _paintRealisticMoon(canvas, Offset(size.width - 44, 68), 19.0, sProj, mProj);
     }
+  }
+
+  void _paintPlanisphere3D(Canvas canvas, Size size, (double, double, double) sProj) {
+    final zc = zoom.clamp(0.75, 2.5);
+    final discCenter = Offset(size.width * 0.5, size.height * 0.58);
+    final rx = size.width * 0.44 * zc;
+    final ry = size.height * 0.27 * zc;
+    final discRect = Rect.fromCenter(center: discCenter, width: rx * 2.0, height: ry * 2.0);
+
+    // 1. Soleil 3D lumineux en haut-gauche + Rayons dorés éclairant la carte mondiale horizontale
+    final sunPos = Offset(size.width * 0.14, size.height * 0.22);
+    canvas.drawCircle(
+      sunPos,
+      46,
+      Paint()
+        ..shader = RadialGradient(
+          colors: [
+            const Color(0xFFFFFBEB),
+            const Color(0xFFFBBF24).withOpacity(0.60),
+            const Color(0xFFF97316).withOpacity(0.0),
+          ],
+        ).createShader(Rect.fromCircle(center: sunPos, radius: 46)),
+    );
+    canvas.drawCircle(sunPos, 15, Paint()..color = const Color(0xFFFFFBEB));
+
+    for (int i = 0; i < 5; i++) {
+      final tgt = Offset(discCenter.dx - rx * 0.45 + i * (rx * 0.18), discCenter.dy - ry * 0.22 + (i % 2) * 14);
+      canvas.drawLine(
+        sunPos,
+        tgt,
+        Paint()
+          ..color = const Color(0xFFFBBF24).withOpacity(0.24 - i * 0.03)
+          ..strokeWidth = 1.2,
+      );
+    }
+
+    // 2. Arche orbitale pointillée de la Lune au-dessus du planisphère
+    final arcPaint = Paint()
+      ..color = const Color(0xFF60A5FA).withOpacity(0.55)
+      ..strokeWidth = 1.3;
+    for (int i = 0; i < 34; i += 2) {
+      final t0 = i / 34.0, t1 = (i + 1) / 34.0;
+      final p0 = Offset(
+        discCenter.dx + (t0 * 2 - 1) * rx * 0.88,
+        discCenter.dy - math.sin(t0 * math.pi) * size.height * 0.38,
+      );
+      final p1 = Offset(
+        discCenter.dx + (t1 * 2 - 1) * rx * 0.88,
+        discCenter.dy - math.sin(t1 * math.pi) * size.height * 0.38,
+      );
+      canvas.drawLine(p0, p1, arcPaint);
+    }
+
+    // 3. Plateau Mondial 3D Horizontal (Océans + Tous les Continents & Pays + Zones Odeh/Yallop + Halo Cyan)
+    canvas.drawOval(
+      discRect.inflate(5),
+      Paint()
+        ..color = const Color(0xFF38BDF8).withOpacity(0.26)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8),
+    );
+
+    canvas.save();
+    canvas.clipPath(Path()..addOval(discRect));
+    canvas.drawOval(
+      discRect,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFF0F3B78), Color(0xFF0A244D)],
+        ).createShader(discRect),
+    );
+
+    final selFill = Paint()..color = const Color(0xFFFFD56B).withOpacity(0.52);
+    final borderPaint = Paint()
+      ..color = const Color(0xFFBAE6FD).withOpacity(0.45)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.85;
+    final selBorder = Paint()
+      ..color = kGold
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.9;
+
+    for (final poly in polys) {
+      final isSel = poly.isoA2 == selectedCountryCode;
+      final landFill = Paint()..color = _biomeColorForLatitude(poly.centroidLat.abs());
+      for (final ring in poly.rings) {
+        final path = Path();
+        for (int i = 0; i < ring.length; i++) {
+          final pt = _planProject(ring[i].dy, ring[i].dx, size, zoom);
+          if (i == 0) {
+            path.moveTo(pt.dx, pt.dy);
+          } else {
+            path.lineTo(pt.dx, pt.dy);
+          }
+        }
+        path.close();
+        canvas.drawPath(path, isSel ? selFill : landFill);
+        canvas.drawPath(path, isSel ? selBorder : borderPaint);
+      }
+    }
+
+    if (showVisibility && grid != null) {
+      final rows = (grid!['rows'] as int?) ?? 0;
+      final cols = (grid!['cols'] as int?) ?? 0;
+      final latStart = (grid!['lat_start'] as num?)?.toDouble() ?? -56.0;
+      final latStep = (grid!['lat_step'] as num?)?.toDouble() ?? 4.0;
+      final lonStart = (grid!['lon_start'] as num?)?.toDouble() ?? -180.0;
+      final lonStep = (grid!['lon_step'] as num?)?.toDouble() ?? 5.0;
+      final zStr = (criterion == 'yallop' ? grid!['yallop'] : grid!['odeh']) as String? ?? '';
+      if (zStr.length == rows * cols) {
+        for (int ri = 0; ri < rows; ri++) {
+          final lat = latStart + ri * latStep;
+          for (int ci = 0; ci < cols; ci++) {
+            final ch = zStr.codeUnitAt(ri * cols + ci);
+            if (ch == 68) continue;
+            final lon = lonStart + ci * lonStep;
+            final pt = _planProject(lat, lon, size, zoom);
+            final col = ch == 65
+                ? const Color(0xFF10B981).withOpacity(0.28)
+                : (ch == 66 ? const Color(0xFFFACC15).withOpacity(0.25) : const Color(0xFFF97316).withOpacity(0.22));
+            canvas.drawCircle(pt, 7.0, Paint()..color = col);
+          }
+        }
+      }
+    }
+
+    final pinPt = _planProject(selectedLat, selectedLon, size, zoom);
+    canvas.drawCircle(pinPt, 9.0, Paint()..color = kCyan.withOpacity(0.32));
+    canvas.drawCircle(pinPt, 4.2, Paint()..color = kGold);
+    canvas.restore();
+
+    canvas.drawOval(
+      discRect,
+      Paint()
+        ..color = const Color(0xFF38BDF8).withOpacity(0.88)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.6,
+    );
+
+    // 4. Lune 3D éclairée par le Soleil sur son arche orbitale
+    final mLon = (celestial3d['sublunar_lon'] as num?)?.toDouble() ?? 25.0;
+    final tM = ((mLon + 165.0) / 330.0).clamp(0.18, 0.84);
+    final moonPos = Offset(
+      discCenter.dx + (tM * 2 - 1) * rx * 0.88,
+      discCenter.dy - math.sin(tM * math.pi) * size.height * 0.38,
+    );
+    _paintRealisticMoon(canvas, moonPos, 17.5, (-0.85, 0.35, 0.2), (0.0, 0.0, 1.0));
   }
 
   void _paintOrbitalSystem(
