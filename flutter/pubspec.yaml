@@ -1,6 +1,6 @@
 name: weerwi
 description: WeerWi — Observatoire scientifique mondial du croissant lunaire (Hilal) et alertes météo pour 195 pays.
-version: 8.6.0+86
+version: 9.0.0+90
 environment:
   sdk: ">=3.0.0 <4.0.0"
 
@@ -22,7 +22,7 @@ dependencies:
   google_mobile_ads: ^5.2.0
   flutter_localizations:
     sdk: flutter
-  intl: ^0.20.3
+  intl: ^0.20.2
 
 dev_dependencies:
   flutter_test:

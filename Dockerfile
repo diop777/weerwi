@@ -5,10 +5,10 @@
 # Stage 1: Build Flutter Web PWA
 FROM ghcr.io/cirruslabs/flutter:stable AS web-builder
 WORKDIR /build
-COPY flutter/pubspec.yaml flutter/pubspec.lock ./
+COPY flutter/pubspec.yaml ./
 RUN flutter pub get
 COPY flutter ./
-RUN flutter build web --release --no-wasm-dry-run && \
+RUN rm -f pubspec.lock && flutter pub get && flutter build web --release --no-wasm-dry-run && \
     python3 -c "import re; p='build/web/flutter_bootstrap.js'; s=open(p,'r',encoding='utf-8').read(); s=s.replace('\"mainJsPath\":\"main.dart.js\"','\"mainJsPath\":\"main.dart.js?v=9.0\"'); s=re.sub(r'_flutter\.loader\.load\(\{.*?\}\);','_flutter.loader.load({ config: { renderer: \"canvaskit\" } });',s,flags=re.S); open(p,'w',encoding='utf-8').write(s)"
 
 # Stage 2: Production FastAPI + NASA JPL DE421 + PostgreSQL/SQLite Runtime
