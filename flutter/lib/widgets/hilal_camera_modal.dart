@@ -213,10 +213,10 @@ class _WeerWiHilalCameraModalState extends State<WeerWiHilalCameraModal> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        _tr('CAMÉRA TÉLESCOPE HILAL • ZOOM 30×', 'HILAL TELESCOPE CAMERA • 30× ZOOM'),
+                        _tr('CAMÉRA TÉLESCOPE HILAL', 'HILAL TELESCOPE CAMERA'),
                         style: const TextStyle(
                           color: Colors.white,
-                          fontSize: 12,
+                          fontSize: 12.5,
                           fontWeight: FontWeight.w900,
                           letterSpacing: 0.4,
                         ),

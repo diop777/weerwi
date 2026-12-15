@@ -6853,11 +6853,9 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     final win = (d['hilal_camera_window'] as Map<String, dynamic>?) ?? const {};
     final inWindow = win['in_window'] == true;
     final unlocked = inWindow || _isProUnlocked;
-    final daysToRam = (win['days_to_ramadan'] as num?)?.toInt();
-    final winLabel = _isEn ? ((win['window_label_en'] as String?) ?? '') : ((win['window_label_fr'] as String?) ?? '');
 
     return Container(
-      padding: const EdgeInsets.all(13),
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topLeft,
@@ -6879,8 +6877,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           Row(
             children: [
               Container(
-                width: 40,
-                height: 40,
+                width: 36,
+                height: 36,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
@@ -6891,53 +6889,23 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                 child: Icon(
                   Icons.camera_enhance_rounded,
                   color: unlocked ? kInk : Colors.white60,
-                  size: 21,
+                  size: 19,
                 ),
               ),
               const SizedBox(width: 10),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      _tr('CAMÉRA TÉLESCOPE HILAL • ZOOM 30×', 'HILAL TELESCOPE CAMERA • 30× ZOOM'),
-                      style: TextStyle(
-                        color: unlocked ? kGold : Colors.white,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 0.4,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      unlocked
-                          ? _tr(
-                              'Anti-triche anti-écran actif • Analyse IA & diffusion à tout le pays',
-                              'Anti-screen fraud shield active • AI check & nationwide broadcast',
-                            )
-                          : (daysToRam != null && daysToRam > 5
-                              ? _tr(
-                                  'Disponible 5j avant & 5j après Ramadan (dans ${daysToRam - 5} j) ou avec WeerWi Pro',
-                                  'Opens 5d before & 5d after Ramadan (in ${daysToRam - 5}d) or with WeerWi Pro',
-                                )
-                              : _tr(
-                                  'Disponible 5j avant & 5j après Ramadan ou toute l’année avec WeerWi Pro',
-                                  'Available 5d before & 5d after Ramadan, or year-round with WeerWi Pro',
-                                )),
-                      style: const TextStyle(color: Colors.white70, fontSize: 10.6, height: 1.3),
-                    ),
-                  ],
+                child: Text(
+                  _tr('CAMÉRA TÉLESCOPE HILAL', 'HILAL TELESCOPE CAMERA'),
+                  style: TextStyle(
+                    color: unlocked ? kGold : Colors.white,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 0.4,
+                  ),
                 ),
               ),
             ],
           ),
-          if (winLabel.isNotEmpty && inRamadanTab && !inWindow) ...[
-            const SizedBox(height: 6),
-            Text(
-              '📅 ${_tr('Fenêtre gratuite Ramadan :', 'Free Ramadan window:')} $winLabel',
-              style: const TextStyle(color: kCyan, fontSize: 10.4, fontWeight: FontWeight.w700),
-            ),
-          ],
           const SizedBox(height: 10),
           Row(
             children: [
@@ -6954,9 +6922,9 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                   icon: const Icon(Icons.camera_alt_rounded, size: 17),
                   label: Text(
                     unlocked
-                        ? _tr('Capturer la Lune (Zoom 30×)', 'Capture Moon (30× Zoom)')
-                        : _tr('Verrouillé (Hors fenêtre Ramadan)', 'Locked (Outside Ramadan Window)'),
-                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900),
+                        ? _tr('Capturer la Lune', 'Capture Moon')
+                        : _tr('Verrouillé', 'Locked'),
+                    style: const TextStyle(fontSize: 11.8, fontWeight: FontWeight.w900),
                   ),
                 ),
               ),
