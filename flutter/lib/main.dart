@@ -49,6 +49,10 @@ void main() async {
     }
   } catch (_) {}
   try {
+    await WeerWiProBillingService.init();
+    AdMobService.adsDisabled = WeerWiProBillingService.isPro;
+  } catch (_) {}
+  try {
     await AdMobService.init();
   } catch (_) {}
   runApp(const WeerWiApp());
@@ -143,6 +147,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   Map<String, dynamic>? _lunarMonthGuideData;
   bool _showNextLunarMonthInGuide = false;
   bool _isProUnlocked = false;
+  bool _isLaunchProOffer = false;
+  bool _launchProOfferShown = false;
   Map<String, dynamic>? _activeHilalPhotoRecord;
   Map<String, dynamic>? _smartAlertsData;
   String _activeSmartAlertKind = 'friday';
@@ -341,10 +347,25 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     _initNativeSensorsAndPush();
     _loadPrayerSettings();
     _restoreSavedSession();
+    _isProUnlocked = WeerWiProBillingService.isPro;
+    AdMobService.adsDisabled = _isProUnlocked;
+    if (!_isProUnlocked && !_launchProOfferShown) {
+      _launchProOfferShown = true;
+      _isLaunchProOffer = true;
+      _modal = _PhoneModal.proPaywall;
+    }
     WeerWiProBillingService.init().then((_) {
       if (!mounted) return;
-      AdMobService.adsDisabled = WeerWiProBillingService.isPro;
-      setState(() => _isProUnlocked = WeerWiProBillingService.isPro);
+      final isPro = WeerWiProBillingService.isPro;
+      AdMobService.adsDisabled = isPro;
+      setState(() {
+        _isProUnlocked = isPro;
+        if (!isPro && !_launchProOfferShown) {
+          _launchProOfferShown = true;
+          _isLaunchProOffer = true;
+          _modal = _PhoneModal.proPaywall;
+        }
+      });
     });
     PrayerReminderService.onNotificationTap = (payload) {
       if (!mounted) return;
@@ -1201,7 +1222,11 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             orElse: () => alerts.first,
           );
           Future.delayed(const Duration(milliseconds: 2200), () {
-            if (mounted && _stage == _AppStage.ready && _notifSubscribed && _activePushBanner == null) {
+            if (mounted &&
+                _stage == _AppStage.ready &&
+                _modal == _PhoneModal.none &&
+                _notifSubscribed &&
+                _activePushBanner == null) {
               _triggerPushPreview(preferred);
             }
           });
@@ -1251,6 +1276,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   }
 
   void _triggerPushPreview(Map<String, dynamic> notif) {
+    if (_modal == _PhoneModal.proPaywall) return;
     setState(() {
       _activePushBanner = notif;
       _notifUnread = false;
@@ -1507,7 +1533,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                               ],
                             ),
                           ),
-                          if (useMobileDock && _stage == _AppStage.ready) _buildAndroidBottomNav(),
+                          if (useMobileDock && _stage == _AppStage.ready && _modal != _PhoneModal.proPaywall)
+                            _buildAndroidBottomNav(),
                         ],
                       ),
               ),
@@ -1604,7 +1631,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   }
 
   Widget _buildAndroidVirtualPhone() {
-    final hasBottomNav = _stage == _AppStage.ready;
+    final hasBottomNav = _stage == _AppStage.ready && _modal != _PhoneModal.proPaywall;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: FittedBox(
@@ -2640,17 +2667,28 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             : const SizedBox.shrink();
         break;
       case _PhoneModal.proPaywall:
-        content = WeerWiProPaywallModal(
-          lang: _lang,
-          onClose: () => setState(() => _modal = _PhoneModal.none),
-          onOpenLegal: () => setState(() => _modal = _PhoneModal.legalInfo),
-          onProChanged: () {
-            if (mounted) {
-              setState(() => _isProUnlocked = WeerWiProBillingService.isPro);
-            }
-          },
+        return Positioned.fill(
+          child: Directionality(
+            textDirection: isRtlLang(_lang) ? TextDirection.rtl : TextDirection.ltr,
+            child: WeerWiProPaywallModal(
+              lang: _lang,
+              isLaunchOffer: _isLaunchProOffer,
+              onClose: () => setState(() {
+                _isLaunchProOffer = false;
+                _modal = _PhoneModal.none;
+              }),
+              onOpenLegal: () => setState(() {
+                _isLaunchProOffer = false;
+                _modal = _PhoneModal.legalInfo;
+              }),
+              onProChanged: () {
+                if (mounted) {
+                  setState(() => _isProUnlocked = WeerWiProBillingService.isPro);
+                }
+              },
+            ),
+          ),
         );
-        break;
       case _PhoneModal.qiblaMapFullScreen:
         return Positioned.fill(
           child: Directionality(
@@ -3844,6 +3882,39 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             style: const TextStyle(color: Colors.white60, fontSize: 12.5),
           ),
           const SizedBox(height: 14),
+          InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: () => setState(() {
+              _isLaunchProOffer = false;
+              _modal = _PhoneModal.proPaywall;
+            }),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [kGold.withOpacity(0.22), kGoldDeep.withOpacity(0.14)],
+                ),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: kGold.withOpacity(0.65)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.workspace_premium_rounded, color: kGold, size: 19),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      _isProUnlocked
+                          ? _tr('WeerWi Pro actif (Sans publicité)', 'WeerWi Pro Active (Ad-Free)')
+                          : _tr('Passer à WeerWi Pro (Sans publicité)', 'Upgrade to WeerWi Pro (Ad-Free)'),
+                      style: const TextStyle(color: kGold, fontSize: 12.2, fontWeight: FontWeight.w900),
+                    ),
+                  ),
+                  const Icon(Icons.chevron_right_rounded, color: kGold, size: 18),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             decoration: BoxDecoration(

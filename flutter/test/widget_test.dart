@@ -6,6 +6,7 @@ import 'package:weerwi/services/pro_billing_service.dart';
 import 'package:weerwi/widgets/legal_and_account_sheets.dart';
 import 'package:weerwi/widgets/observatory_3d_screen.dart';
 import 'package:weerwi/widgets/observatory_country_and_sky.dart';
+import 'package:weerwi/widgets/smart_alerts_and_pro.dart';
 
 void main() {
   test('RTL language detection covers Arabic and Urdu', () {
@@ -115,5 +116,29 @@ void main() {
     expect(WeerWiProBillingService.activePlan, WeerWiProBillingService.skuYearly);
     await WeerWiProBillingService.deactivate();
     expect(WeerWiProBillingService.isPro, isFalse);
+  });
+
+  testWidgets('Full-screen WeerWi Pro launch offer shows monthly & yearly plans and dismisses cleanly', (tester) async {
+    int closed = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: WeerWiProPaywallModal(
+            lang: 'fr',
+            isLaunchOffer: true,
+            onClose: () => closed++,
+            onProChanged: () {},
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Passez à WeerWi Pro'), findsOneWidget);
+    expect(find.text('Offre Annuelle'), findsOneWidget);
+    expect(find.text('Offre Mensuelle'), findsOneWidget);
+    expect(find.text('7 900 FCFA / an'), findsOneWidget);
+    expect(find.text('990 FCFA / mois'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('weerwi_pro_close_btn')));
+    await tester.pump();
+    expect(closed, 1);
   });
 }

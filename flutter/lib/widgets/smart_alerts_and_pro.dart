@@ -335,12 +335,14 @@ class WeerWiSmartAlertDetailModal extends StatelessWidget {
   }
 }
 
-/// Fenêtre officielle WeerWi Pro (prête pour Google Play Billing & Apple StoreKit).
+/// Page plein écran moderne WeerWi Pro (affichée au lancement pour les utilisateurs gratuits
+/// et depuis les boutons Pro de l'application — prête pour Google Play Billing & Apple StoreKit).
 class WeerWiProPaywallModal extends StatefulWidget {
   final String lang;
   final VoidCallback onClose;
   final VoidCallback onProChanged;
   final VoidCallback? onOpenLegal;
+  final bool isLaunchOffer;
 
   const WeerWiProPaywallModal({
     super.key,
@@ -348,6 +350,7 @@ class WeerWiProPaywallModal extends StatefulWidget {
     required this.onClose,
     required this.onProChanged,
     this.onOpenLegal,
+    this.isLaunchOffer = false,
   });
 
   @override
@@ -374,197 +377,441 @@ class _WeerWiProPaywallModalState extends State<WeerWiProPaywallModal> {
   @override
   Widget build(BuildContext context) {
     final isPro = WeerWiProBillingService.isPro;
+    final isYearly = _selectedSku == WeerWiProBillingService.skuYearly;
+    final ctaLabel = isPro
+        ? _tr('WeerWi Pro déjà actif ✓', 'WeerWi Pro Active ✓')
+        : isYearly
+            ? _tr('Activer WeerWi Pro — 7 900 FCFA / an', 'Activate WeerWi Pro — \$14.99 / yr')
+            : _tr('Activer WeerWi Pro — 990 FCFA / mois', 'Activate WeerWi Pro — \$1.99 / mo');
+
     return Container(
-      margin: const EdgeInsets.fromLTRB(12, 24, 12, 16),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: [Color(0xFF1A1D4D), Color(0xFF070B20)],
+          colors: [Color(0xFF171C4D), Color(0xFF0A0E2B), Color(0xFF050716)],
+          stops: [0.0, 0.48, 1.0],
         ),
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: kGold.withOpacity(0.65), width: 1.4),
-        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.85), blurRadius: 30)],
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 8, 8),
-            child: Row(
-              children: [
-                const Text('⭐', style: TextStyle(fontSize: 22)),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'WeerWi Pro',
-                        style: TextStyle(color: kGold, fontSize: 17, fontWeight: FontWeight.w900),
-                      ),
-                      Text(
-                        _tr('Sans publicité • Caméra Télescope toute l’année', 'Ad-Free • Year-Round Telescope Camera'),
-                        style: const TextStyle(color: Colors.white70, fontSize: 11),
-                      ),
-                    ],
-                  ),
-                ),
-                IconButton(onPressed: widget.onClose, icon: const Icon(Icons.close_rounded, color: Colors.white70)),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _perk('🚫', _tr('Zéro publicité AdMob dans toute l’application', 'Zero AdMob ads across the entire app')),
-                _perk('📸', _tr('Caméra Télescope Hilal débloquée toute l’année', 'Hilal Telescope Camera unlocked year-round')),
-                _perk('📡', _tr('Cache hors-ligne 30 jours & exports PDF illimités', '30-day offline cache & unlimited PDF exports')),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _planTile(
-                        sku: WeerWiProBillingService.skuMonthly,
-                        title: _tr('Mensuel', 'Monthly'),
-                        price: _tr('990 FCFA / mois', '\$1.99 / mo'),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: _planTile(
-                        sku: WeerWiProBillingService.skuYearly,
-                        title: _tr('Annuel (−33%)', 'Yearly (−33%)'),
-                        price: _tr('7 900 FCFA / an', '\$14.99 / yr'),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: kGold,
-                    foregroundColor: kInk,
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
-                  ),
-                  onPressed: _busy ? null : _activate,
-                  child: Text(
-                    isPro
-                        ? _tr('WeerWi Pro déjà actif ✓', 'WeerWi Pro Active ✓')
-                        : _tr('Activer WeerWi Pro', 'Activate WeerWi Pro'),
-                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w900),
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    TextButton(
-                      onPressed: () async {
-                        final ok = await WeerWiProBillingService.restorePurchases();
-                        AdMobService.adsDisabled = ok;
-                        widget.onProChanged();
-                        if (mounted && ok) widget.onClose();
-                      },
-                      child: Text(
-                        _tr('Restaurer les achats', 'Restore Purchases'),
-                        style: const TextStyle(color: kCyan, fontSize: 11, fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                    if (isPro)
-                      TextButton(
-                        onPressed: () async {
-                          await WeerWiProBillingService.deactivate();
-                          AdMobService.adsDisabled = false;
-                          widget.onProChanged();
-                          if (mounted) widget.onClose();
-                        },
-                        child: Text(
-                          _tr('Revenir en mode gratuit', 'Switch to Free Mode'),
-                          style: const TextStyle(color: Colors.white54, fontSize: 11),
-                        ),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  _tr(
-                    'Abonnement renouvelé automatiquement sauf annulation au moins 24 h avant la fin de la période en cours dans les réglages de votre compte App Store / Google Play.',
-                    'Subscription auto-renews unless canceled at least 24 hours before the end of the current period in your App Store / Google Play account settings.',
-                  ),
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Colors.white38, fontSize: 9.5, height: 1.35),
-                ),
-                const SizedBox(height: 6),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    InkWell(
-                      onTap: widget.onOpenLegal,
-                      child: Text(
-                        _tr('Politique de confidentialité', 'Privacy Policy'),
-                        style: const TextStyle(
-                          color: kCyan,
-                          fontSize: 10.2,
-                          decoration: TextDecoration.underline,
-                        ),
-                      ),
-                    ),
-                    const Text('  •  ', style: TextStyle(color: Colors.white38, fontSize: 10)),
-                    InkWell(
-                      onTap: widget.onOpenLegal,
-                      child: Text(
-                        _tr('Conditions (EULA)', 'Terms of Use (EULA)'),
-                        style: const TextStyle(
-                          color: kCyan,
-                          fontSize: 10.2,
-                          decoration: TextDecoration.underline,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _perk(String icon, String text) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 7),
-      child: Row(
-        children: [
-          Text(icon, style: const TextStyle(fontSize: 16)),
-          const SizedBox(width: 9),
-          Expanded(child: Text(text, style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700))),
-        ],
-      ),
-    );
-  }
-
-  Widget _planTile({required String sku, required String title, required String price}) {
-    final active = _selectedSku == sku;
-    return InkWell(
-      borderRadius: BorderRadius.circular(14),
-      onTap: () => setState(() => _selectedSku = sku),
-      child: Container(
-        padding: const EdgeInsets.all(11),
-        decoration: BoxDecoration(
-          color: active ? kGold.withOpacity(0.16) : Colors.white.withOpacity(0.04),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: active ? kGold : Colors.white12, width: active ? 1.5 : 1),
-        ),
+      child: SafeArea(
         child: Column(
           children: [
-            Text(title, style: TextStyle(color: active ? kGold : Colors.white70, fontSize: 11, fontWeight: FontWeight.w800)),
-            const SizedBox(height: 4),
-            Text(price, style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w900)),
+            // Barre supérieure : badge Pro + bouton Fermer (×) très visible
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 12, 4),
+              child: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: kGold.withOpacity(0.16),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: kGold.withOpacity(0.55)),
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.workspace_premium_rounded, color: kGold, size: 15),
+                        SizedBox(width: 5),
+                        Text(
+                          'WEERWI PRO',
+                          style: TextStyle(
+                            color: kGold,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 1.0,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Spacer(),
+                  Material(
+                    color: Colors.white.withOpacity(0.12),
+                    shape: const CircleBorder(),
+                    child: InkWell(
+                      key: const Key('weerwi_pro_close_btn'),
+                      customBorder: const CircleBorder(),
+                      onTap: widget.onClose,
+                      child: Padding(
+                        padding: const EdgeInsets.all(8),
+                        child: Icon(
+                          Icons.close_rounded,
+                          color: Colors.white.withOpacity(0.9),
+                          size: 20,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            // Contenu principal plein écran scrollable
+            Expanded(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(18, 8, 18, 18),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 440),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        // Emblème doré + titre accrocheur
+                        Center(
+                          child: Container(
+                            width: 74,
+                            height: 74,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              gradient: RadialGradient(
+                                colors: [
+                                  kGold.withOpacity(0.40),
+                                  kGold.withOpacity(0.12),
+                                  Colors.transparent,
+                                ],
+                              ),
+                              border: Border.all(color: kGold.withOpacity(0.75), width: 1.8),
+                              boxShadow: [
+                                BoxShadow(color: kGold.withOpacity(0.28), blurRadius: 24, spreadRadius: 2),
+                              ],
+                            ),
+                            child: const Center(
+                              child: Text('🌙', style: TextStyle(fontSize: 34)),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        Text(
+                          _tr('Passez à WeerWi Pro', 'Upgrade to WeerWi Pro'),
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 23,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 0.2,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          _tr(
+                            'Profitez de WeerWi sans aucune publicité et débloquez toute la puissance astronomique.',
+                            'Enjoy WeerWi completely ad-free and unlock the full astronomical experience.',
+                          ),
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: Colors.white70,
+                            fontSize: 12.5,
+                            height: 1.4,
+                          ),
+                        ),
+                        const SizedBox(height: 18),
+                        // Liste des avantages premium
+                        Container(
+                          padding: const EdgeInsets.fromLTRB(14, 14, 14, 6),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withOpacity(0.05),
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(color: Colors.white.withOpacity(0.12)),
+                          ),
+                          child: Column(
+                            children: [
+                              _perk(
+                                '🚫',
+                                _tr('100 % sans publicité', '100% Ad-Free'),
+                                _tr('Supprime bannières, encarts et pubs plein écran', 'Removes all banners, cards & interstitial ads'),
+                              ),
+                              _perk(
+                                '🔭',
+                                _tr('Caméra Télescope Hilal 30× toute l’année', '30× Hilal Telescope Camera Year-Round'),
+                                _tr('Capturez et vérifiez le croissant chaque mois', 'Capture & verify the lunar crescent every month'),
+                              ),
+                              _perk(
+                                '📄',
+                                _tr('Cache hors-ligne 30 jours & PDF illimités', '30-Day Offline Cache & Unlimited PDFs'),
+                                _tr('Horaires de prière accessibles même sans Internet', 'Prayer times available even without Internet'),
+                              ),
+                              _perk(
+                                '✨',
+                                _tr('Observatoire 3D & Alertes prioritaires', '3D Observatory & Priority Alerts'),
+                                _tr('Ramadan, Éclipses, Jours Blancs et Qibla HD', 'Ramadan, Eclipses, White Days & HD Qibla'),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        // Sélecteur d'offres Annuel & Mensuel
+                        Text(
+                          _tr('CHOISISSEZ VOTRE FORMULE', 'CHOOSE YOUR PLAN'),
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: kGold.withOpacity(0.9),
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 1.1,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        _planTile(
+                          sku: WeerWiProBillingService.skuYearly,
+                          title: _tr('Offre Annuelle', 'Yearly Plan'),
+                          price: _tr('7 900 FCFA / an', '\$14.99 / yr'),
+                          sub: _tr('Soit ~658 FCFA / mois • Économisez 33 %', 'Only \$1.25 / mo • Save 33%'),
+                          badge: _tr('MEILLEURE OFFRE −33 %', 'BEST VALUE −33%'),
+                        ),
+                        const SizedBox(height: 10),
+                        _planTile(
+                          sku: WeerWiProBillingService.skuMonthly,
+                          title: _tr('Offre Mensuelle', 'Monthly Plan'),
+                          price: _tr('990 FCFA / mois', '\$1.99 / mo'),
+                          sub: _tr('Flexible • Annulable à tout moment', 'Flexible • Cancel anytime'),
+                        ),
+                        const SizedBox(height: 16),
+                        // Bouton principal d'activation
+                        Container(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(16),
+                            boxShadow: [
+                              BoxShadow(
+                                color: kGold.withOpacity(0.32),
+                                blurRadius: 18,
+                                offset: const Offset(0, 6),
+                              ),
+                            ],
+                          ),
+                          child: ElevatedButton(
+                            key: const Key('weerwi_pro_activate_btn'),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: kGold,
+                              foregroundColor: kInk,
+                              padding: const EdgeInsets.symmetric(vertical: 14),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                              elevation: 0,
+                            ),
+                            onPressed: _busy ? null : _activate,
+                            child: Text(
+                              ctaLabel,
+                              style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w900),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        // Bouton secondaire clair pour fermer et entrer dans l'application
+                        TextButton(
+                          key: const Key('weerwi_pro_continue_free_btn'),
+                          onPressed: widget.onClose,
+                          child: Text(
+                            widget.isLaunchOffer
+                                ? _tr('Continuer gratuitement (avec publicités)', 'Continue for Free (with ads)')
+                                : _tr('Plus tard', 'Maybe Later'),
+                            style: const TextStyle(
+                              color: Colors.white70,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        // Restaurer les achats / Revenir en mode gratuit
+                        Wrap(
+                          alignment: WrapAlignment.center,
+                          spacing: 12,
+                          children: [
+                            TextButton(
+                              onPressed: () async {
+                                final ok = await WeerWiProBillingService.restorePurchases();
+                                AdMobService.adsDisabled = ok;
+                                widget.onProChanged();
+                                if (mounted && ok) widget.onClose();
+                              },
+                              child: Text(
+                                _tr('Restaurer les achats', 'Restore Purchases'),
+                                style: const TextStyle(color: kCyan, fontSize: 11, fontWeight: FontWeight.w700),
+                              ),
+                            ),
+                            if (isPro)
+                              TextButton(
+                                onPressed: () async {
+                                  await WeerWiProBillingService.deactivate();
+                                  AdMobService.adsDisabled = false;
+                                  widget.onProChanged();
+                                  if (mounted) widget.onClose();
+                                },
+                                child: Text(
+                                  _tr('Revenir en mode gratuit', 'Switch to Free Mode'),
+                                  style: const TextStyle(color: Colors.white54, fontSize: 11),
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          _tr(
+                            'Abonnement renouvelé automatiquement sauf annulation au moins 24 h avant la fin de la période en cours dans les réglages de votre compte App Store / Google Play.',
+                            'Subscription auto-renews unless canceled at least 24 hours before the end of the current period in your App Store / Google Play account settings.',
+                          ),
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(color: Colors.white38, fontSize: 9.5, height: 1.35),
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          alignment: WrapAlignment.center,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 8,
+                          runSpacing: 4,
+                          children: [
+                            InkWell(
+                              onTap: widget.onOpenLegal,
+                              child: Text(
+                                _tr('Politique de confidentialité', 'Privacy Policy'),
+                                style: const TextStyle(
+                                  color: kCyan,
+                                  fontSize: 10.5,
+                                  decoration: TextDecoration.underline,
+                                ),
+                              ),
+                            ),
+                            const Text('•', style: TextStyle(color: Colors.white38, fontSize: 10)),
+                            InkWell(
+                              onTap: widget.onOpenLegal,
+                              child: Text(
+                                _tr('Conditions (EULA)', 'Terms of Use (EULA)'),
+                                style: const TextStyle(
+                                  color: kCyan,
+                                  fontSize: 10.5,
+                                  decoration: TextDecoration.underline,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _perk(String icon, String title, String subtitle) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 30,
+            height: 30,
+            decoration: BoxDecoration(
+              color: kGold.withOpacity(0.14),
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: Center(child: Text(icon, style: const TextStyle(fontSize: 15))),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(color: Colors.white, fontSize: 12.2, fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 1.5),
+                Text(
+                  subtitle,
+                  style: const TextStyle(color: Colors.white60, fontSize: 10.6, height: 1.25),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _planTile({
+    required String sku,
+    required String title,
+    required String price,
+    required String sub,
+    String? badge,
+  }) {
+    final active = _selectedSku == sku;
+    return InkWell(
+      borderRadius: BorderRadius.circular(16),
+      onTap: () => setState(() => _selectedSku = sku),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+        decoration: BoxDecoration(
+          color: active ? kGold.withOpacity(0.16) : Colors.white.withOpacity(0.05),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: active ? kGold : Colors.white24, width: active ? 1.8 : 1),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              active ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded,
+              color: active ? kGold : Colors.white38,
+              size: 20,
+            ),
+            const SizedBox(width: 11),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        title,
+                        style: TextStyle(
+                          color: active ? kGold : Colors.white,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                      if (badge != null)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: kGold,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            badge,
+                            style: const TextStyle(
+                              color: kInk,
+                              fontSize: 8.8,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    sub,
+                    style: const TextStyle(color: Colors.white60, fontSize: 10.6),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              price,
+              style: TextStyle(
+                color: active ? Colors.white : Colors.white70,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
           ],
         ),
       ),
