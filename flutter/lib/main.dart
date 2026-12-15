@@ -349,21 +349,14 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     _restoreSavedSession();
     _isProUnlocked = WeerWiProBillingService.isPro;
     AdMobService.adsDisabled = _isProUnlocked;
-    if (!_isProUnlocked && !_launchProOfferShown) {
-      _launchProOfferShown = true;
-      _isLaunchProOffer = true;
-      _modal = _PhoneModal.proPaywall;
-    }
     WeerWiProBillingService.init().then((_) {
       if (!mounted) return;
       final isPro = WeerWiProBillingService.isPro;
       AdMobService.adsDisabled = isPro;
       setState(() {
         _isProUnlocked = isPro;
-        if (!isPro && !_launchProOfferShown) {
-          _launchProOfferShown = true;
-          _isLaunchProOffer = true;
-          _modal = _PhoneModal.proPaywall;
+        if (_stage == _AppStage.ready) {
+          _maybeShowLaunchProOfferOnHomeEntry();
         }
       });
     });
@@ -562,6 +555,17 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     }
   }
 
+  /// Affiche la page plein écran WeerWi Pro juste avant l'interface d'accueil
+  /// (après création de compte, connexion, mode invité + localisation, ou ouverture d'une session enregistrée)
+  /// tant que l'utilisateur n'a pas encore activé WeerWi Pro.
+  void _maybeShowLaunchProOfferOnHomeEntry() {
+    if (!WeerWiProBillingService.isPro && !_launchProOfferShown) {
+      _launchProOfferShown = true;
+      _isLaunchProOffer = true;
+      _modal = _PhoneModal.proPaywall;
+    }
+  }
+
   Future<void> _restoreSavedSession() async {
     final sess = await LocalCache.loadSession();
     if (!mounted || sess == null) return;
@@ -576,6 +580,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       _city = savedCity;
       _lang = savedLang;
       _stage = _AppStage.ready;
+      _maybeShowLaunchProOfferOnHomeEntry();
     });
     _loadAllForCurrentCity();
   }
@@ -854,6 +859,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         _countryCities = parsedCities;
         _regionCount = (info['region_count'] as int?) ?? 14;
         _stage = _AppStage.ready;
+        _maybeShowLaunchProOfferOnHomeEntry();
       });
       if (!_isGuest && (_authIdentity ?? '').isNotEmpty) {
         Api.loginAccount(
@@ -879,6 +885,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         _countryCities = kDefaultCountryCities;
         _regionCount = 14;
         _stage = _AppStage.ready;
+        _maybeShowLaunchProOfferOnHomeEntry();
       });
       _loadAllForCurrentCity();
     } finally {
