@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kDebugMode, TargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 
@@ -26,36 +26,53 @@ class AdMobService {
     if (tabCooldownSec != null && tabCooldownSec >= 45) _tabCooldownSec = tabCooldownSec;
   }
 
-  // IDs de test officiels Google par défaut (remplacés par --dart-define en production)
+  // IDs officiels de production WeerWi (remplaçables via --dart-define ; en kDebugMode, bascule auto sur les IDs test Google)
   static const String _androidBannerId = String.fromEnvironment(
     'ADMOB_ANDROID_BANNER_ID',
-    defaultValue: 'ca-app-pub-3940256099942544/6300978111',
+    defaultValue: 'ca-app-pub-8768455653648803/7684807379',
   );
   static const String _iosBannerId = String.fromEnvironment(
     'ADMOB_IOS_BANNER_ID',
-    defaultValue: 'ca-app-pub-3940256099942544/2934735716',
+    defaultValue: 'ca-app-pub-8768455653648803/1446702088',
   );
   static const String _androidInlineBannerId = String.fromEnvironment(
     'ADMOB_ANDROID_INLINE_ID',
-    defaultValue: 'ca-app-pub-3940256099942544/6300978111',
+    defaultValue: 'ca-app-pub-8768455653648803/3102710321',
   );
   static const String _iosInlineBannerId = String.fromEnvironment(
     'ADMOB_IOS_INLINE_ID',
-    defaultValue: 'ca-app-pub-3940256099942544/2934735716',
+    defaultValue: 'ca-app-pub-8768455653648803/4950832822',
   );
   static const String _androidInterstitialId = String.fromEnvironment(
     'ADMOB_ANDROID_INTERSTITIAL_ID',
-    defaultValue: 'ca-app-pub-3940256099942544/1033173712',
+    defaultValue: 'ca-app-pub-8768455653648803/8806317353',
   );
   static const String _iosInterstitialId = String.fromEnvironment(
     'ADMOB_IOS_INTERSTITIAL_ID',
-    defaultValue: 'ca-app-pub-3940256099942544/4411468910',
+    defaultValue: 'ca-app-pub-8768455653648803/4224220300',
   );
 
   static bool get _isIos => defaultTargetPlatform == TargetPlatform.iOS;
-  static String get bannerUnitId => _isIos ? _iosBannerId : _androidBannerId;
-  static String get inlineBannerUnitId => _isIos ? _iosInlineBannerId : _androidInlineBannerId;
-  static String get interstitialUnitId => _isIos ? _iosInterstitialId : _androidInterstitialId;
+  static String get bannerUnitId {
+    if (kDebugMode) {
+      return _isIos ? 'ca-app-pub-3940256099942544/2934735716' : 'ca-app-pub-3940256099942544/6300978111';
+    }
+    return _isIos ? _iosBannerId : _androidBannerId;
+  }
+
+  static String get inlineBannerUnitId {
+    if (kDebugMode) {
+      return _isIos ? 'ca-app-pub-3940256099942544/2934735716' : 'ca-app-pub-3940256099942544/6300978111';
+    }
+    return _isIos ? _iosInlineBannerId : _androidInlineBannerId;
+  }
+
+  static String get interstitialUnitId {
+    if (kDebugMode) {
+      return _isIos ? 'ca-app-pub-3940256099942544/4411468910' : 'ca-app-pub-3940256099942544/1033173712';
+    }
+    return _isIos ? _iosInterstitialId : _androidInterstitialId;
+  }
 
   static Future<void> init() async {
     if (_initialized || adsDisabled) return;

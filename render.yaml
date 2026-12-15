@@ -23,3 +23,5 @@ services:
         generateValue: true
       - key: WEERWI_CORS_ORIGINS
         value: https://weerwi.app,https://www.weerwi.app,https://weerwi-app.onrender.com
+      - key: ADMOB_PUBLISHER_ID
+        value: pub-8768455653648803

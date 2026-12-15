@@ -8,10 +8,10 @@ import 'i18n.dart';
 import 'services/offline_astro.dart';
 
 /// URL HTTPS de production configurable au build :
-///   flutter build appbundle --dart-define=API_BASE_URL=https://weerwi-api.onrender.com
+///   flutter build appbundle --dart-define=API_BASE_URL=https://weerwi-app.onrender.com
 const String kProdApiBaseUrl = String.fromEnvironment(
   'API_BASE_URL',
-  defaultValue: 'https://weerwi-api.onrender.com',
+  defaultValue: 'https://weerwi-app.onrender.com',
 );
 
 /// Cache local persistant (session utilisateur + mode hors-ligne pour les calculs astronomiques)
