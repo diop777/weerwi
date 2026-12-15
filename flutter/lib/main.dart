@@ -2643,6 +2643,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         content = WeerWiProPaywallModal(
           lang: _lang,
           onClose: () => setState(() => _modal = _PhoneModal.none),
+          onOpenLegal: () => setState(() => _modal = _PhoneModal.legalInfo),
           onProChanged: () {
             if (mounted) {
               setState(() => _isProUnlocked = WeerWiProBillingService.isPro);

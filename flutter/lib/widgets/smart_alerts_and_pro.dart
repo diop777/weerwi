@@ -1,10 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../admob_service.dart';
 import '../cosmic.dart';
-import '../data.dart';
 import '../i18n.dart';
 import '../services/pro_billing_service.dart';
 
@@ -342,12 +340,14 @@ class WeerWiProPaywallModal extends StatefulWidget {
   final String lang;
   final VoidCallback onClose;
   final VoidCallback onProChanged;
+  final VoidCallback? onOpenLegal;
 
   const WeerWiProPaywallModal({
     super.key,
     required this.lang,
     required this.onClose,
     required this.onProChanged,
+    this.onOpenLegal,
   });
 
   @override
@@ -503,7 +503,7 @@ class _WeerWiProPaywallModalState extends State<WeerWiProPaywallModal> {
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     InkWell(
-                      onTap: () => launchUrl(Uri.parse(Api.privacyUrl(widget.lang)), mode: LaunchMode.externalApplication),
+                      onTap: widget.onOpenLegal,
                       child: Text(
                         _tr('Politique de confidentialité', 'Privacy Policy'),
                         style: const TextStyle(
@@ -515,7 +515,7 @@ class _WeerWiProPaywallModalState extends State<WeerWiProPaywallModal> {
                     ),
                     const Text('  •  ', style: TextStyle(color: Colors.white38, fontSize: 10)),
                     InkWell(
-                      onTap: () => launchUrl(Uri.parse(Api.termsUrl(widget.lang)), mode: LaunchMode.externalApplication),
+                      onTap: widget.onOpenLegal,
                       child: Text(
                         _tr('Conditions (EULA)', 'Terms of Use (EULA)'),
                         style: const TextStyle(
