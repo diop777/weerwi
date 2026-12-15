@@ -368,3 +368,29 @@ def test_observatory_country_region_zoom_and_live_24h_sky_track():
     names = {x["name"] for x in rz_dk["localities"]}
     assert "Pointe des Almadies" in names or "Médina" in names
     assert all(x["zone"] in ("A", "B", "C", "D") for x in rz_dk["localities"])
+
+
+def test_lunar_months_spiritual_guide_and_notifications():
+    import lunar_months_guide
+    # Vérifie que les 12 mois lunaires sont tous renseignés avec un hadith authentique et leur rang
+    assert len(lunar_months_guide.MONTHS_RELIGIOUS_CATALOG) == 12
+    for m_num in range(1, 13):
+        entry = lunar_months_guide.MONTHS_RELIGIOUS_CATALOG[m_num]
+        assert entry["hadith_fr"] and entry["hadith_en"] and entry["hadith_source"]
+        assert entry["rank_fr"] and entry["fasting_rule_fr"]
+
+    # Endpoint /lunar-month/guide + intégration dans POST /moon
+    rg = client.get("/lunar-month/guide?date=2026-12-15&country_code=SN&lang=fr")
+    assert rg.status_code == 200
+    g = rg.json()
+    assert 1 <= g["hijri_month"] <= 12
+    assert len(g["white_days"]) == 3
+    assert g["notification"]["short_title"] and g["notification"]["short_body"]
+    assert len(g["scheduled_notifications"]) >= 2
+
+    rm = client.post("/moon", json={
+        "latitude": 14.6937, "longitude": -17.4441, "date": "2026-12-15",
+        "utc_offset": 0, "lang": "fr", "country_code": "SN",
+    })
+    assert rm.status_code == 200
+    assert rm.json()["lunar_month_guide"]["hijri_month"] == g["hijri_month"]

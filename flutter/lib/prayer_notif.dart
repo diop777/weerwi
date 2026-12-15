@@ -17,6 +17,7 @@ class PrayerReminderService {
   static final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
   static bool _initialized = false;
   static bool _tzInitialized = false;
+  static void Function(String payload)? onNotificationTap;
 
   static const List<String> prayerKeys = ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'];
 
@@ -86,7 +87,15 @@ class PrayerReminderService {
         requestBadgePermission: true,
         requestSoundPermission: true,
       );
-      await _plugin.initialize(const InitializationSettings(android: androidInit, iOS: darwinInit));
+      await _plugin.initialize(
+        const InitializationSettings(android: androidInit, iOS: darwinInit),
+        onDidReceiveNotificationResponse: (resp) {
+          final p = resp.payload;
+          if (p != null && p.isNotEmpty) {
+            onNotificationTap?.call(p);
+          }
+        },
+      );
       final androidPlugin =
           _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
       await androidPlugin?.requestNotificationsPermission();
@@ -247,5 +256,66 @@ class PrayerReminderService {
       }
     } catch (_) {}
     return scheduledCount;
+  }
+
+  /// Planifie automatiquement sur Android & iOS les notifications courtes des mois lunaires :
+  ///  - Veille & 1er jour de chaque nouveau mois lunaire (rang en Islam & mérites)
+  ///  - Veille des 3 Jours Blancs (13, 14, 15) avec Hadith du Prophète ﷺ
+  ///  - Rappel des lundis et jeudis (Sunna régulière du Prophète ﷺ)
+  /// Au clic sur la notification, `payload = 'lunar_month_guide'` déclenche l'interstitiel AdMob puis la fiche complète.
+  static Future<int> scheduleLunarMonthNotifications({
+    required List<Map<String, dynamic>> items,
+    required double utcOffsetHours,
+  }) async {
+    if (kIsWeb || items.isEmpty) return 0;
+    await _ensureInitialized();
+    int count = 0;
+    try {
+      for (int id = 2001; id <= 2020; id++) {
+        await _plugin.cancel(id);
+      }
+      final nowUtc = DateTime.now().toUtc();
+      final offsetMin = (utcOffsetHours * 60.0).round();
+      const details = NotificationDetails(
+        android: AndroidNotificationDetails(
+          'weerwi_lunar_months_v1',
+          'WeerWi Mois Lunaires & Sunna',
+          channelDescription: 'Annonces automatiques des débuts de mois lunaires, Jours Blancs et lundis/jeudis',
+          importance: Importance.high,
+          priority: Priority.high,
+          playSound: true,
+        ),
+        iOS: DarwinNotificationDetails(presentAlert: true, presentSound: true),
+      );
+      for (final item in items) {
+        final id = (item['id'] as num?)?.toInt() ?? (2001 + count);
+        final dateStr = (item['date'] as String?) ?? '';
+        final parsed = DateTime.tryParse(dateStr);
+        if (parsed == null) continue;
+        final h = (item['hour'] as num?)?.toInt() ?? 18;
+        final m = (item['minute'] as num?)?.toInt() ?? 0;
+        final title = (item['title'] as String?) ?? '';
+        final body = (item['body'] as String?) ?? '';
+        if (title.isEmpty) continue;
+
+        final targetUtc = DateTime.utc(parsed.year, parsed.month, parsed.day, h, m)
+            .subtract(Duration(minutes: offsetMin));
+        if (!targetUtc.isAfter(nowUtc.add(const Duration(seconds: 15)))) {
+          continue;
+        }
+        await _plugin.zonedSchedule(
+          id,
+          title,
+          body,
+          tz.TZDateTime.from(targetUtc, tz.UTC),
+          details,
+          payload: 'lunar_month_guide',
+          androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+          uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime,
+        );
+        count++;
+      }
+    } catch (_) {}
+    return count;
   }
 }

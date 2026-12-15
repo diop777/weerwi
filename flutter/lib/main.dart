@@ -108,6 +108,7 @@ enum _PhoneModal {
   qiblaFinder,
   qiblaMapFullScreen,
   prayerSettings,
+  lunarMonthGuide,
 }
 
 class HomeScreen extends StatefulWidget {
@@ -131,6 +132,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   String _lang = 'fr';
   bool _langManuallyChosen = false;
   String _notifLangLabel = '';
+  Map<String, dynamic>? _lunarMonthGuideData;
+  bool _showNextLunarMonthInGuide = false;
 
   bool get _isEn => _lang != 'fr';
   String _tr(String fr, String en) => translateUi(_lang, fr, en);
@@ -326,6 +329,33 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     _initNativeSensorsAndPush();
     _loadPrayerSettings();
     _restoreSavedSession();
+    PrayerReminderService.onNotificationTap = (payload) {
+      if (!mounted) return;
+      if (payload == 'lunar_month_guide') {
+        final g = _lunarMonthGuideData ?? (_eveningData?['lunar_month_guide'] as Map<String, dynamic>?);
+        if (g != null) {
+          _openLunarMonthGuideWithAd(g);
+        }
+      }
+    };
+  }
+
+  Future<void> _openLunarMonthGuideWithAd(Map<String, dynamic> guide, {bool startOnNext = false}) async {
+    final mName = (guide['hijri_month_name'] as String?) ?? _tr('Mois lunaire', 'Lunar month');
+    await AdMobService.showInterstitialThen(
+      context,
+      lang: _lang,
+      nextLabel: mName,
+      bypassCooldown: true,
+      onContinue: () {
+        if (!mounted) return;
+        setState(() {
+          _lunarMonthGuideData = guide;
+          _showNextLunarMonthInGuide = startOnNext;
+          _modal = _PhoneModal.lunarMonthGuide;
+        });
+      },
+    );
   }
 
   void _onCompassHeading(double h) {
@@ -1201,10 +1231,21 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         await LocalCache.putJson(cacheKey, res);
       }
       if (mounted) {
+        final lmGuide = res['lunar_month_guide'] as Map<String, dynamic>?;
         setState(() {
           _eveningData = res;
           _offlineMode = isOfflineRes;
+          if (lmGuide != null) _lunarMonthGuideData = lmGuide;
         });
+        if (lmGuide != null) {
+          final sched = ((lmGuide['scheduled_notifications'] as List?) ?? const []).cast<Map<String, dynamic>>();
+          if (sched.isNotEmpty) {
+            unawaited(PrayerReminderService.scheduleLunarMonthNotifications(
+              items: sched,
+              utcOffsetHours: _city.tz,
+            ));
+          }
+        }
       }
       final prayersMap = (res['prayers'] as Map<String, dynamic>?) ?? {};
       if (prayersMap.isNotEmpty) {
@@ -2483,6 +2524,9 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         break;
       case _PhoneModal.prayerSettings:
         content = _buildPrayerSettingsModalCard();
+        break;
+      case _PhoneModal.lunarMonthGuide:
+        content = _buildLunarMonthGuideModalCard();
         break;
       case _PhoneModal.qiblaMapFullScreen:
         return Positioned.fill(
@@ -6081,51 +6125,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           mainAxisSize: MainAxisSize.min,
           children: [
             _buildLangSwitchBadge(),
-            const SizedBox(width: 5),
-            InkWell(
-              customBorder: const CircleBorder(),
-              onTap: () {
-                setState(() => _modal = _PhoneModal.notifications);
-                if (_notifFeed.isEmpty && !_loadingNotifFeed) {
-                  _loadNotificationsFeed();
-                }
-              },
-              child: Tooltip(
-                message: _tr('Notifications', 'Notifications'),
-                child: SizedBox(
-                  width: 34,
-                  height: 34,
-                  child: Stack(
-                    children: [
-                      Container(
-                        width: 34,
-                        height: 34,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: Colors.white.withOpacity(0.08),
-                          border: Border.all(color: kGold.withOpacity(0.5)),
-                        ),
-                        child: const Icon(Icons.notifications_rounded, color: kGold, size: 17),
-                      ),
-                      Positioned(
-                        right: 2,
-                        top: 2,
-                        child: Container(
-                          width: 8,
-                          height: 8,
-                          decoration: BoxDecoration(
-                            color: kCyan,
-                            shape: BoxShape.circle,
-                            border: Border.all(color: const Color(0xFF0A0F28), width: 1.2),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(width: 5),
+            const SizedBox(width: 6),
             if (_isGuest)
               InkWell(
                 borderRadius: BorderRadius.circular(20),
@@ -6667,6 +6667,10 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           ],
           const SizedBox(height: 14),
           _buildSunsetCountdownPill(d),
+          if (d['lunar_month_guide'] is Map<String, dynamic>) ...[
+            const SizedBox(height: 12),
+            _buildLunarMonthNotificationTeaserCard(d['lunar_month_guide'] as Map<String, dynamic>),
+          ],
           const SizedBox(height: 14),
           _buildSunMoonTimesBar(d),
           if (d['prayers'] != null) ...[
@@ -6703,6 +6707,523 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           _buildEveningGauges(d),
         ],
       ],
+    );
+  }
+
+  Widget _buildLunarMonthNotificationTeaserCard(Map<String, dynamic> guide) {
+    final notif = (guide['notification'] as Map<String, dynamic>?) ?? const {};
+    final isSacred = guide['is_sacred'] == true;
+    final title = (notif['short_title'] as String?) ??
+        '🌙 ${_tr('Mois de', 'Month of')} ${guide['hijri_month_name'] ?? ''}';
+    final body = (notif['short_body'] as String?) ?? '';
+    final accent = isSacred ? kGold : kCyan;
+
+    return InkWell(
+      borderRadius: BorderRadius.circular(18),
+      onTap: () => _openLunarMonthGuideWithAd(guide),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(13, 11, 12, 11),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              accent.withOpacity(0.16),
+              const Color(0xFF0E163A).withOpacity(0.92),
+            ],
+          ),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: accent.withOpacity(0.55), width: 1.15),
+          boxShadow: [BoxShadow(color: accent.withOpacity(0.14), blurRadius: 16)],
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Container(
+              width: 38,
+              height: 38,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: LinearGradient(colors: [accent.withOpacity(0.32), accent.withOpacity(0.10)]),
+                border: Border.all(color: accent.withOpacity(0.6)),
+              ),
+              child: Icon(Icons.auto_awesome_rounded, color: accent, size: 19),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: accent.withOpacity(0.22),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          isSacred
+                              ? _tr('MOIS SACRÉ • ALERTE AUTO', 'SACRED MONTH • AUTO ALERT')
+                              : _tr('MOIS LUNAIRE • RAPPEL AUTO', 'LUNAR MONTH • AUTO ALERT'),
+                          style: TextStyle(color: accent, fontSize: 9, fontWeight: FontWeight.w900, letterSpacing: 0.4),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w900),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    body,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white70, fontSize: 10.8, height: 1.28),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(colors: [kGoldDeep, kGold]),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Text(
+                _tr('Lire →', 'Read →'),
+                style: const TextStyle(color: kInk, fontSize: 10.8, fontWeight: FontWeight.w900),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLunarMonthGuideModalCard() {
+    final g = _lunarMonthGuideData ?? (_eveningData?['lunar_month_guide'] as Map<String, dynamic>?);
+    if (g == null) {
+      return const SizedBox.shrink();
+    }
+    final nextM = (g['next_month'] as Map<String, dynamic>?) ?? const {};
+    final showingNext = _showNextLunarMonthInGuide && nextM.isNotEmpty;
+
+    final monthName = ((showingNext ? nextM['hijri_month_name'] : g['hijri_month_name']) as String?) ?? '';
+    final hijriYear = (showingNext ? nextM['hijri_year'] : g['hijri_year']) ?? '';
+    final isSacred = (showingNext ? nextM['is_sacred'] : g['is_sacred']) == true;
+    final rankBadge = ((showingNext ? nextM['rank_badge'] : g['rank_badge']) as String?) ?? '';
+    final hadithText = ((showingNext ? nextM['hadith_text'] : g['hadith_text']) as String?) ?? '';
+    final hadithSource = ((showingNext ? nextM['hadith_source'] : g['hadith_source']) as String?) ?? '';
+    final virtuesText = ((showingNext ? nextM['virtues_text'] : g['virtues_text']) as String?) ?? '';
+    final fastingGuidance = ((showingNext ? nextM['fasting_guidance'] : g['fasting_guidance']) as String?) ?? '';
+
+    final whiteDays = ((g['white_days'] as List?) ?? const []).cast<Map<String, dynamic>>();
+    final monThuDays = ((g['monday_thursday_days'] as List?) ?? const []).cast<Map<String, dynamic>>();
+    final specialEvents = ((g['special_events'] as List?) ?? const []).cast<Map<String, dynamic>>();
+    final whiteHadith = (g['white_days_hadith'] as String?) ?? '';
+    final monThuHadith = (g['monday_thursday_hadith'] as String?) ?? '';
+    final daysUntilNext = (nextM['days_until'] as num?)?.toInt();
+    final accent = isSacred ? kGold : kCyan;
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 24, 12, 16),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFF131B45), Color(0xFF070B20)],
+        ),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: accent.withOpacity(0.55), width: 1.3),
+        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.75), blurRadius: 28)],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // En-tête de la fiche spirituelle
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 10, 10),
+            child: Row(
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: accent.withOpacity(0.18),
+                    border: Border.all(color: accent.withOpacity(0.6)),
+                  ),
+                  child: const Text('🌙', style: TextStyle(fontSize: 19)),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${_tr('Mois de', 'Month of')} $monthName $hijriYear ${_tr('H', 'AH')}',
+                        style: const TextStyle(color: Colors.white, fontSize: 15.5, fontWeight: FontWeight.w900),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        showingNext
+                            ? '${_tr('Début estimé :', 'Expected start:')} ${nextM['start_label'] ?? ''}'
+                            : '${g['hijri_label'] ?? ''} • ${_tr('Notification automatique', 'Automatic alert')}',
+                        style: TextStyle(color: accent, fontSize: 10.8, fontWeight: FontWeight.w700),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  onPressed: () => setState(() => _modal = _PhoneModal.none),
+                  icon: const Icon(Icons.close_rounded, color: Colors.white70),
+                ),
+              ],
+            ),
+          ),
+
+          // Sélecteur Mois en cours / Mois prochain
+          if (nextM.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+              child: Container(
+                padding: const EdgeInsets.all(3),
+                decoration: BoxDecoration(
+                  color: Colors.black.withOpacity(0.32),
+                  borderRadius: BorderRadius.circular(13),
+                  border: Border.all(color: Colors.white12),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: () => setState(() => _showNextLunarMonthInGuide = false),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 8),
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            gradient: !showingNext ? const LinearGradient(colors: [kGoldDeep, kGold]) : null,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            '${g['hijri_month_name'] ?? ''} (${_tr('En cours', 'Current')})',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: !showingNext ? kInk : Colors.white70,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: () => setState(() => _showNextLunarMonthInGuide = true),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 8),
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            gradient: showingNext ? const LinearGradient(colors: [kGoldDeep, kGold]) : null,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            '${nextM['hijri_month_name'] ?? ''}${daysUntilNext != null ? ' (J-$daysUntilNext)' : ''}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: showingNext ? kInk : Colors.white70,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+          Flexible(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // 1. Rang / Grade du mois en Islam
+                  Container(
+                    padding: const EdgeInsets.all(11),
+                    decoration: BoxDecoration(
+                      color: accent.withOpacity(0.14),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: accent.withOpacity(0.5)),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(isSacred ? Icons.verified_rounded : Icons.stars_rounded, color: accent, size: 19),
+                        const SizedBox(width: 9),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                _tr('RANG DU MOIS EN ISLAM', 'STATUS OF THIS MONTH IN ISLAM'),
+                                style: TextStyle(color: accent, fontSize: 9.5, fontWeight: FontWeight.w900, letterSpacing: 0.5),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                rankBadge,
+                                style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w900),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+
+                  // 2. Hadith authentique du Prophète ﷺ
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: kGold.withOpacity(0.08),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: kGold.withOpacity(0.35)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '📜 ${_tr('PAROLE DU PROPHÈTE ﷺ', 'PROPHETIC HADITH ﷺ')}',
+                          style: const TextStyle(color: kGold, fontSize: 10, fontWeight: FontWeight.w900, letterSpacing: 0.5),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          hadithText,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 12.2,
+                            fontStyle: FontStyle.italic,
+                            height: 1.42,
+                          ),
+                        ),
+                        const SizedBox(height: 5),
+                        Text(
+                          '— $hadithSource',
+                          style: const TextStyle(color: kGold, fontSize: 10.5, fontWeight: FontWeight.w800),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+
+                  // 3. Mérites & Histoire religieuse du mois
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withOpacity(0.045),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: Colors.white12),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '🕌 ${_tr('MÉRITES & ENSEIGNEMENTS', 'VIRTUES & TEACHINGS')}',
+                          style: const TextStyle(color: kCyan, fontSize: 10, fontWeight: FontWeight.w900, letterSpacing: 0.5),
+                        ),
+                        const SizedBox(height: 5),
+                        Text(
+                          virtuesText,
+                          style: const TextStyle(color: Colors.white70, fontSize: 12, height: 1.42),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+
+                  // 4. Règle de jeûne du mois
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: kGreen.withOpacity(0.10),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: kGreen.withOpacity(0.42)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '🌙 ${_tr('JEÛNES RECOMMANDÉS CE MOIS-CI', 'RECOMMENDED FASTS THIS MONTH')}',
+                          style: const TextStyle(color: kGreen, fontSize: 10, fontWeight: FontWeight.w900, letterSpacing: 0.5),
+                        ),
+                        const SizedBox(height: 5),
+                        Text(
+                          fastingGuidance,
+                          style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700, height: 1.4),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  if (!showingNext) ...[
+                    if (specialEvents.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withOpacity(0.045),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: kGold.withOpacity(0.32)),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '✨ ${_tr('JOURS CLÉS DU MOIS', 'KEY DAYS THIS MONTH')}',
+                              style: const TextStyle(color: kGold, fontSize: 10, fontWeight: FontWeight.w900),
+                            ),
+                            const SizedBox(height: 6),
+                            for (final ev in specialEvents)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 5),
+                                child: Text(
+                                  '• ${ev['title']} — ${ev['date_label']}',
+                                  style: const TextStyle(color: Colors.white, fontSize: 11.5, fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+
+                    // 5. Les 3 Jours Blancs avec dates grégoriennes exactes
+                    if (whiteDays.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withOpacity(0.045),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: Colors.white12),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '🌕 ${_tr('LES 3 JOURS BLANCS (AYYAM AL-BID)', 'THE 3 WHITE DAYS (AYYAM AL-BID)')}',
+                              style: const TextStyle(color: kGold, fontSize: 10, fontWeight: FontWeight.w900),
+                            ),
+                            const SizedBox(height: 6),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: whiteDays.map((w) {
+                                return Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                                  decoration: BoxDecoration(
+                                    color: kGold.withOpacity(0.14),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(color: kGold.withOpacity(0.45)),
+                                  ),
+                                  child: Text(
+                                    '${w['hijri_day']}e j • ${w['label']}',
+                                    style: const TextStyle(color: Colors.white, fontSize: 10.8, fontWeight: FontWeight.w800),
+                                  ),
+                                );
+                              }).toList(),
+                            ),
+                            if (whiteHadith.isNotEmpty) ...[
+                              const SizedBox(height: 7),
+                              Text(
+                                whiteHadith,
+                                style: const TextStyle(color: Colors.white60, fontSize: 10.6, fontStyle: FontStyle.italic, height: 1.35),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
+
+                    // 6. Prochains Lundis & Jeudis
+                    if (monThuDays.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withOpacity(0.045),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: Colors.white12),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '📅 ${_tr('SUNNA DES LUNDIS & JEUDIS À VENIR', 'UPCOMING MONDAYS & THURSDAYS')}',
+                              style: const TextStyle(color: kCyan, fontSize: 10, fontWeight: FontWeight.w900),
+                            ),
+                            const SizedBox(height: 6),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: monThuDays.map((mt) {
+                                return Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                                  decoration: BoxDecoration(
+                                    color: kCyan.withOpacity(0.13),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(color: kCyan.withOpacity(0.42)),
+                                  ),
+                                  child: Text(
+                                    '${mt['label']}',
+                                    style: const TextStyle(color: Colors.white, fontSize: 10.8, fontWeight: FontWeight.w700),
+                                  ),
+                                );
+                              }).toList(),
+                            ),
+                            if (monThuHadith.isNotEmpty) ...[
+                              const SizedBox(height: 7),
+                              Text(
+                                monThuHadith,
+                                style: const TextStyle(color: Colors.white60, fontSize: 10.6, fontStyle: FontStyle.italic, height: 1.35),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
+
+                  const SizedBox(height: 10),
+                  WeerWiInlineAdCard(lang: _lang, placementTag: 'lunar_month_guide'),
+                  const SizedBox(height: 8),
+                  Text(
+                    _tr(
+                      '🔔 Rappels automatiques actifs : début du prochain mois lunaire, 3 Jours Blancs et lundis/jeudis.',
+                      '🔔 Automatic reminders active: next lunar month start, 3 White Days, and Mondays/Thursdays.',
+                    ),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.white54, fontSize: 10.2),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 

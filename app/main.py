@@ -18,6 +18,7 @@ from pydantic import BaseModel
 
 import astro
 import db
+import lunar_months_guide
 import notif_i18n
 import prayer_pdf
 import push_service
@@ -781,6 +782,25 @@ async def notifications_feed(
             "changes": p_shift["changes"],
             "date": d.isoformat(),
         })
+
+    # 1-ter. Notification spirituelle courte du mois lunaire en cours / à venir (rang en Islam, Jours Blancs, lundis/jeudis)
+    lm_guide = await asyncio.to_thread(
+        lunar_months_guide.compute_lunar_month_guide, d, off, astro_lang, notif_lang
+    )
+    lm_notif = lm_guide["notification"]
+    alerts.insert(0, {
+        "id": f"lunar_month_guide_{lm_guide['hijri_year']}_{lm_guide['hijri_month']}",
+        "category": "lunar_month_spirituality",
+        "country_code": cc_u,
+        "lang": notif_lang,
+        "lang_name": lang_name,
+        "rtl": is_rtl,
+        "level": "good",
+        "title": lm_notif["short_title"],
+        "body": lm_notif["short_body"],
+        "date": d.isoformat(),
+        "guide": lm_guide,
+    })
 
     # 1-bis. Invitation interactive vers l'Observatoire Astronomique 3D (195 pays, 13 langues, clic -> onglet 3D)
     illum_val = round(float(evening_rep.get("illumination") or 0.0), 1)
@@ -1558,7 +1578,28 @@ async def moon(req: MoonRequest):
         resolved_lang,
     )
     rep["prayer_shift"] = p_shift
+    rep["lunar_month_guide"] = await asyncio.to_thread(
+        lunar_months_guide.compute_lunar_month_guide, d, off, resolved_lang, notif_lang
+    )
     return rep
+
+
+@app.get("/lunar-month/guide")
+async def lunar_month_guide_endpoint(
+    date: Optional[str] = None,
+    utc_offset: Optional[float] = None,
+    lon: float = Query(-17.4441),
+    country_code: str = Query("SN"),
+    lang: Optional[str] = Query("fr"),
+):
+    """Dossier spirituel complet du mois lunaire en cours et calendrier des notifications automatiques (12 mois, 195 pays)."""
+    d = _parse_date(date)
+    off = _offset(utc_offset, lon)
+    resolved_lang = astro.resolve_lang(lang, country_code)
+    notif_lang = notif_i18n.country_notification_lang(country_code, lang)
+    return await asyncio.to_thread(
+        lunar_months_guide.compute_lunar_month_guide, d, off, resolved_lang, notif_lang
+    )
 
 
 @app.get("/prayers/pdf")
