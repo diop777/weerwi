@@ -173,6 +173,24 @@ def _ddl_statements(is_pg: bool) -> list[str]:
             created_at TEXT NOT NULL
         )
         """,
+        f"""
+        CREATE TABLE IF NOT EXISTS hilal_photos (
+            id {pk_auto},
+            photo_id TEXT NOT NULL UNIQUE,
+            photo_url TEXT NOT NULL,
+            reporter TEXT NOT NULL DEFAULT 'Observateur',
+            country_code TEXT NOT NULL,
+            city TEXT NOT NULL,
+            lat {real_t} NOT NULL,
+            lon {real_t} NOT NULL,
+            date_iso TEXT NOT NULL,
+            zoom_level {real_t} NOT NULL DEFAULT 1.0,
+            ai_confidence INTEGER NOT NULL DEFAULT 0,
+            exceeded_model INTEGER NOT NULL DEFAULT 0,
+            reason TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL
+        )
+        """,
     ]
 
 
@@ -633,6 +651,84 @@ def list_sightings(country_code: str | None = None, date_iso: str | None = None,
             for r in rows:
                 d = dict(r)
                 d["scientifically_plausible"] = bool(d["scientifically_plausible"])
+                out.append(d)
+            return out
+        finally:
+            con.close()
+
+
+# ─────────────────────────── Photos Hilal Vérifiées (Diffusion Nationale) ───────────────────────────
+
+def save_hilal_photo(
+    *,
+    photo_id: str,
+    photo_url: str,
+    reporter: str,
+    country_code: str,
+    city: str,
+    lat: float,
+    lon: float,
+    date_iso: str,
+    zoom_level: float,
+    ai_confidence: int,
+    exceeded_model: bool,
+    reason: str,
+) -> dict:
+    now = _now_iso()
+    with _LOCK:
+        con = _conn()
+        try:
+            sql_base = """
+                INSERT INTO hilal_photos (
+                    photo_id, photo_url, reporter, country_code, city, lat, lon,
+                    date_iso, zoom_level, ai_confidence, exceeded_model, reason, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """
+            params = (
+                photo_id,
+                photo_url,
+                (reporter or "Observateur").strip()[:60],
+                country_code.upper(),
+                city.strip()[:80],
+                round(lat, 4),
+                round(lon, 4),
+                date_iso,
+                round(zoom_level, 1),
+                int(ai_confidence),
+                int(exceeded_model),
+                reason[:500],
+                now,
+            )
+            if con._is_pg:
+                row = con.execute(sql_base + " RETURNING *", params).fetchone()
+                con.commit()
+            else:
+                cur = con.execute(sql_base, params)
+                con.commit()
+                row = con.execute("SELECT * FROM hilal_photos WHERE id = ?", (cur.lastrowid,)).fetchone()
+            out = dict(row)
+            out["exceeded_model"] = bool(out["exceeded_model"])
+            return out
+        finally:
+            con.close()
+
+
+def list_hilal_photos(country_code: str | None = None, limit: int = 12) -> list[dict]:
+    with _LOCK:
+        con = _conn()
+        try:
+            sql = "SELECT * FROM hilal_photos WHERE 1=1"
+            params: list = []
+            if country_code:
+                sql += " AND country_code = ?"
+                params.append(country_code.upper())
+            sql += " ORDER BY id DESC LIMIT ?"
+            params.append(limit)
+            rows = con.execute(sql, params).fetchall()
+            out = []
+            for r in rows:
+                d = dict(r)
+                d["exceeded_model"] = bool(d["exceeded_model"])
                 out.append(d)
             return out
         finally:

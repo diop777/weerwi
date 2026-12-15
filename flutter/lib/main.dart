@@ -24,6 +24,7 @@ import 'services/adhan_player.dart';
 import 'services/error_reporter.dart';
 import 'services/pdf_exporter.dart';
 import 'services/push_client.dart';
+import 'widgets/hilal_camera_modal.dart';
 import 'widgets/legal_and_account_sheets.dart';
 import 'widgets/observatory_3d_screen.dart';
 
@@ -109,6 +110,8 @@ enum _PhoneModal {
   qiblaMapFullScreen,
   prayerSettings,
   lunarMonthGuide,
+  hilalCamera,
+  hilalPhotoViewer,
 }
 
 class HomeScreen extends StatefulWidget {
@@ -134,6 +137,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   String _notifLangLabel = '';
   Map<String, dynamic>? _lunarMonthGuideData;
   bool _showNextLunarMonthInGuide = false;
+  bool _isProUnlocked = false;
+  Map<String, dynamic>? _activeHilalPhotoRecord;
 
   bool get _isEn => _lang != 'fr';
   String _tr(String fr, String en) => translateUi(_lang, fr, en);
@@ -2527,6 +2532,40 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         break;
       case _PhoneModal.lunarMonthGuide:
         content = _buildLunarMonthGuideModalCard();
+        break;
+      case _PhoneModal.hilalCamera:
+        content = WeerWiHilalCameraModal(
+          city: _city,
+          date: _date,
+          lang: _lang,
+          reporterName: (_userFullName ?? '').isNotEmpty ? _userFullName! : _tr('Observateur', 'Observer'),
+          isPro: _isProUnlocked,
+          moonAzDeg: toD(_eveningData?['moon_azimuth_deg']),
+          moonAltDeg: toD(_eveningData?['altitude_deg']),
+          onClose: () => setState(() => _modal = _PhoneModal.none),
+          onBroadcastSuccess: (rec) {
+            if (!mounted) return;
+            setState(() {
+              _activeHilalPhotoRecord = rec;
+              final cur = List<Map<String, dynamic>>.from(
+                ((_eveningData?['country_hilal_photos'] as List?) ?? const []).cast<Map<String, dynamic>>(),
+              );
+              cur.insert(0, rec);
+              if (_eveningData != null) {
+                _eveningData = {..._eveningData!, 'country_hilal_photos': cur};
+              }
+            });
+          },
+        );
+        break;
+      case _PhoneModal.hilalPhotoViewer:
+        content = _activeHilalPhotoRecord != null
+            ? WeerWiHilalPhotoViewerModal(
+                photoRecord: _activeHilalPhotoRecord!,
+                lang: _lang,
+                onClose: () => setState(() => _modal = _PhoneModal.none),
+              )
+            : const SizedBox.shrink();
         break;
       case _PhoneModal.qiblaMapFullScreen:
         return Positioned.fill(
@@ -6667,6 +6706,16 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           ],
           const SizedBox(height: 14),
           _buildSunsetCountdownPill(d),
+          if (d['country_hilal_photos'] is List && (d['country_hilal_photos'] as List).isNotEmpty) ...[
+            const SizedBox(height: 12),
+            _buildCountryHilalPhotoBanner(
+              ((d['country_hilal_photos'] as List).first as Map<String, dynamic>),
+            ),
+          ],
+          if (_isHilalCameraAvailable(d)) ...[
+            const SizedBox(height: 12),
+            _buildHilalCameraLauncherCard(d, inRamadanTab: false),
+          ],
           if (d['lunar_month_guide'] is Map<String, dynamic>) ...[
             const SizedBox(height: 12),
             _buildLunarMonthNotificationTeaserCard(d['lunar_month_guide'] as Map<String, dynamic>),
@@ -6707,6 +6756,237 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           _buildEveningGauges(d),
         ],
       ],
+    );
+  }
+
+  bool _isHilalCameraAvailable(Map<String, dynamic>? d) {
+    if (_isProUnlocked) return true;
+    final win = d?['hilal_camera_window'] as Map<String, dynamic>?;
+    return win?['in_window'] == true;
+  }
+
+  Future<void> _openHilalPhotoViewerWithAd(Map<String, dynamic> photoRec) async {
+    final city = (photoRec['city'] as String?) ?? _city.name;
+    await AdMobService.showInterstitialThen(
+      context,
+      lang: _lang,
+      nextLabel: '📸 $city',
+      bypassCooldown: true,
+      onContinue: () {
+        if (!mounted) return;
+        setState(() {
+          _activeHilalPhotoRecord = photoRec;
+          _modal = _PhoneModal.hilalPhotoViewer;
+        });
+      },
+    );
+  }
+
+  Widget _buildCountryHilalPhotoBanner(Map<String, dynamic> photoRec) {
+    final photoUrl = (photoRec['photo_url'] as String?) ?? '';
+    final fullUrl = photoUrl.startsWith('http') ? photoUrl : Api.buildUri(photoUrl).toString();
+    final city = (photoRec['city'] as String?) ?? _city.name;
+    final conf = (photoRec['ai_confidence'] as num?)?.toInt() ?? 88;
+    return InkWell(
+      borderRadius: BorderRadius.circular(18),
+      onTap: () => _openHilalPhotoViewerWithAd(photoRec),
+      child: Container(
+        padding: const EdgeInsets.all(11),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: [kGreen.withOpacity(0.18), const Color(0xFF0B1536)],
+          ),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: kGreen.withOpacity(0.60), width: 1.2),
+          boxShadow: [BoxShadow(color: kGreen.withOpacity(0.15), blurRadius: 16)],
+        ),
+        child: Row(
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: SizedBox(
+                width: 54,
+                height: 54,
+                child: Image.network(
+                  fullUrl,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) => Container(
+                    color: Colors.black45,
+                    alignment: Alignment.center,
+                    child: const Text('🌙', style: TextStyle(fontSize: 22)),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    _tr('📸 ALERTE PHOTO HILAL • $_countryLabel', '📸 HILAL PHOTO ALERT • $_countryLabel'),
+                    style: const TextStyle(color: kGreen, fontSize: 9.8, fontWeight: FontWeight.w900, letterSpacing: 0.4),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    _tr(
+                      'Croissant photographié en direct à $city (IA $conf%)',
+                      'Crescent photographed live in $city (AI $conf%)',
+                    ),
+                    style: const TextStyle(color: Colors.white, fontSize: 12.2, fontWeight: FontWeight.w900),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    _tr('Touchez pour voir la photo vérifiée et le rapport →', 'Tap to view the verified photo and report →'),
+                    style: const TextStyle(color: Colors.white70, fontSize: 10.5),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHilalCameraLauncherCard(Map<String, dynamic> d, {required bool inRamadanTab}) {
+    final win = (d['hilal_camera_window'] as Map<String, dynamic>?) ?? const {};
+    final inWindow = win['in_window'] == true;
+    final unlocked = inWindow || _isProUnlocked;
+    final daysToRam = (win['days_to_ramadan'] as num?)?.toInt();
+    final winLabel = _isEn ? ((win['window_label_en'] as String?) ?? '') : ((win['window_label_fr'] as String?) ?? '');
+
+    return Container(
+      padding: const EdgeInsets.all(13),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: unlocked
+              ? [const Color(0xFF1A224F), const Color(0xFF0A102B)]
+              : [const Color(0xFF11183A), const Color(0xFF080C22)],
+        ),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: unlocked ? kGold.withOpacity(0.65) : Colors.white24,
+          width: 1.25,
+        ),
+        boxShadow: unlocked ? [BoxShadow(color: kGold.withOpacity(0.16), blurRadius: 18)] : null,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: unlocked ? const LinearGradient(colors: [kGoldDeep, kGold]) : null,
+                  color: unlocked ? null : Colors.white.withOpacity(0.08),
+                  boxShadow: unlocked ? [BoxShadow(color: kGold.withOpacity(0.35), blurRadius: 12)] : null,
+                ),
+                child: Icon(
+                  Icons.camera_enhance_rounded,
+                  color: unlocked ? kInk : Colors.white60,
+                  size: 21,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _tr('CAMÉRA TÉLESCOPE HILAL • ZOOM 30×', 'HILAL TELESCOPE CAMERA • 30× ZOOM'),
+                      style: TextStyle(
+                        color: unlocked ? kGold : Colors.white,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 0.4,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      unlocked
+                          ? _tr(
+                              'Anti-triche anti-écran actif • Analyse IA & diffusion à tout le pays',
+                              'Anti-screen fraud shield active • AI check & nationwide broadcast',
+                            )
+                          : (daysToRam != null && daysToRam > 5
+                              ? _tr(
+                                  'Disponible 5j avant & 5j après Ramadan (dans ${daysToRam - 5} j) ou avec WeerWi Pro',
+                                  'Opens 5d before & 5d after Ramadan (in ${daysToRam - 5}d) or with WeerWi Pro',
+                                )
+                              : _tr(
+                                  'Disponible 5j avant & 5j après Ramadan ou toute l’année avec WeerWi Pro',
+                                  'Available 5d before & 5d after Ramadan, or year-round with WeerWi Pro',
+                                )),
+                      style: const TextStyle(color: Colors.white70, fontSize: 10.6, height: 1.3),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (winLabel.isNotEmpty && inRamadanTab && !inWindow) ...[
+            const SizedBox(height: 6),
+            Text(
+              '📅 ${_tr('Fenêtre gratuite Ramadan :', 'Free Ramadan window:')} $winLabel',
+              style: const TextStyle(color: kCyan, fontSize: 10.4, fontWeight: FontWeight.w700),
+            ),
+          ],
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: unlocked ? kGold : Colors.white12,
+                    foregroundColor: unlocked ? kInk : Colors.white54,
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  ),
+                  onPressed: unlocked ? () => setState(() => _modal = _PhoneModal.hilalCamera) : null,
+                  icon: const Icon(Icons.camera_alt_rounded, size: 17),
+                  label: Text(
+                    unlocked
+                        ? _tr('Capturer la Lune (Zoom 30×)', 'Capture Moon (30× Zoom)')
+                        : _tr('Verrouillé (Hors fenêtre Ramadan)', 'Locked (Outside Ramadan Window)'),
+                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w900),
+                  ),
+                ),
+              ),
+              if (inRamadanTab && !inWindow) ...[
+                const SizedBox(width: 8),
+                InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: () => setState(() => _isProUnlocked = !_isProUnlocked),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: _isProUnlocked ? kGreen.withOpacity(0.18) : kGold.withOpacity(0.16),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: _isProUnlocked ? kGreen : kGold.withOpacity(0.65)),
+                    ),
+                    child: Text(
+                      _isProUnlocked ? '⭐ Pro ON' : '⭐ WeerWi Pro',
+                      style: TextStyle(
+                        color: _isProUnlocked ? kGreen : kGold,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
     );
   }
 
@@ -8597,6 +8877,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        _buildHilalCameraLauncherCard(_eveningData ?? const {}, inRamadanTab: true),
+        const SizedBox(height: 14),
         _buildSacredMonthGrid(
           selectedMonth: _targetHijriMonth,
           onSelect: (m) {

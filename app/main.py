@@ -18,11 +18,13 @@ from pydantic import BaseModel
 
 import astro
 import db
+import hilal_vision
 import lunar_months_guide
 import notif_i18n
 import prayer_pdf
 import push_service
 import security
+from routers import hilal_camera as hilal_camera_router
 from routers import legal as legal_router
 from routers import observatory_3d as observatory_3d_router
 from routers import qibla_poi as qibla_poi_router
@@ -80,6 +82,7 @@ app = FastAPI(
 app.include_router(legal_router.router)
 app.include_router(observatory_3d_router.router)
 app.include_router(qibla_poi_router.router)
+app.include_router(hilal_camera_router.router)
 
 _cors_env = os.environ.get("WEERWI_CORS_ORIGINS", "").strip()
 _cors_origins = [o.strip() for o in _cors_env.split(",") if o.strip()] if _cors_env else [
@@ -781,6 +784,29 @@ async def notifications_feed(
             "body": ps_body,
             "changes": p_shift["changes"],
             "date": d.isoformat(),
+        })
+
+    # 1-quater. Diffusion nationale des photos Hilal vérifiées du pays (notification avec photo intégrée)
+    country_photos = await asyncio.to_thread(db.list_hilal_photos, cc_u, 2)
+    if country_photos:
+        cp = country_photos[0]
+        alerts.insert(0, {
+            "id": f"hilal_photo_{cp['photo_id']}",
+            "category": "hilal_photo_broadcast",
+            "country_code": cc_u,
+            "lang": notif_lang,
+            "lang_name": lang_name,
+            "rtl": is_rtl,
+            "level": "good",
+            "title": (
+                f"📸 Crescent Photographed in {cp['city']}!"
+                if is_en else
+                f"📸 Croissant photographié à {cp['city']} !"
+            ),
+            "body": cp.get("reason", ""),
+            "photo_url": cp["photo_url"],
+            "photo_record": cp,
+            "date": cp["date_iso"],
         })
 
     # 1-ter. Notification spirituelle courte du mois lunaire en cours / à venir (rang en Islam, Jours Blancs, lundis/jeudis)
@@ -1581,6 +1607,9 @@ async def moon(req: MoonRequest):
     rep["lunar_month_guide"] = await asyncio.to_thread(
         lunar_months_guide.compute_lunar_month_guide, d, off, resolved_lang, notif_lang
     )
+    cc_eff = (req.country_code or "SN").strip().upper()
+    rep["hilal_camera_window"] = await asyncio.to_thread(hilal_vision.compute_ramadan_camera_window, d, off)
+    rep["country_hilal_photos"] = await asyncio.to_thread(db.list_hilal_photos, cc_eff, 5)
     return rep
 
 

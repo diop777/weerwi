@@ -394,3 +394,69 @@ def test_lunar_months_spiritual_guide_and_notifications():
     })
     assert rm.status_code == 200
     assert rm.json()["lunar_month_guide"]["hijri_month"] == g["hijri_month"]
+
+
+def test_hilal_telescope_camera_anti_fraud_detection_and_country_broadcast():
+    import base64
+    import io
+    import numpy as np
+    from PIL import Image, ImageDraw
+
+    # 1. Fenêtre Ramadan : hors fenêtre (15 déc 2026) refusé si non-Pro, accepté pendant la fenêtre (7 fév 2027)
+    st_out = client.get("/hilal-camera/status?country_code=SN&date=2026-12-15").json()
+    assert st_out["window"]["in_window"] is False
+    st_in = client.get("/hilal-camera/status?country_code=SN&date=2027-02-07").json()
+    assert st_in["window"]["in_window"] is True
+
+    # 2. Image synthétique de ciel crépusculaire réel avec fin croissant lunaire (doit être validée & diffusée au pays)
+    rng = np.random.default_rng(42)
+    arr = np.zeros((240, 320, 3), dtype=np.uint8)
+    for y in range(240):
+        arr[y, :, 0] = int(12 + (y / 240.0) * 55)
+        arr[y, :, 1] = int(18 + (y / 240.0) * 32)
+        arr[y, :, 2] = int(42 + (y / 240.0) * 45)
+    noise = rng.integers(0, 6, size=(240, 320, 3), dtype=np.uint8)
+    im = Image.fromarray(np.clip(arr.astype(np.int16) + noise, 0, 255).astype(np.uint8))
+    draw = ImageDraw.Draw(im)
+    draw.ellipse([142, 82, 174, 114], fill=(255, 246, 200))
+    draw.ellipse([148, 78, 180, 110], fill=(24, 30, 56))
+    buf = io.BytesIO()
+    im.save(buf, format="JPEG", quality=90)
+    b64_sky = base64.b64encode(buf.getvalue()).decode("ascii")
+
+    # Hors fenêtre sans Pro -> bloqué
+    r_locked = client.post("/hilal-camera/capture", json={
+        "image_base64": b64_sky, "country_code": "SN", "city": "Dakar",
+        "lat": 14.6937, "lon": -17.4441, "date": "2026-12-15", "is_pro": False,
+    })
+    assert r_locked.status_code == 200
+    assert r_locked.json()["status"] == "outside_ramadan_window"
+
+    # Pendant la fenêtre Ramadan (2027-02-07) -> validée, filigranée et diffusée au pays SN !
+    r_ok = client.post("/hilal-camera/capture", json={
+        "image_base64": b64_sky, "reporter": "Amadou", "country_code": "SN", "city": "Dakar",
+        "lat": 14.6937, "lon": -17.4441, "date": "2027-02-07", "zoom_level": 20.0, "pitch_deg": 24.0,
+    })
+    assert r_ok.status_code == 200
+    ok_d = r_ok.json()
+    assert ok_d["accepted"] is True
+    assert ok_d["crescent_detected"] is True
+    assert ok_d["anti_fraud_passed"] is True
+    assert ok_d["photo_url"].startswith("/hilal-photos/")
+
+    # Vérifie que la photo est servie et visible dans le flux national du Sénégal
+    r_img = client.get(ok_d["photo_url"])
+    assert r_img.status_code == 200
+    assert r_img.headers.get("content-type") == "image/jpeg"
+    feed = client.get("/hilal-camera/country-feed?country_code=SN").json()
+    assert feed["count"] >= 1
+    assert any(p["photo_id"] == ok_d["photo_id"] for p in feed["photos"])
+
+    # 3. Test anti-triche : téléphone pointé vers le bas ou écran avec bordures rectangulaires -> rejeté !
+    r_fraud = client.post("/hilal-camera/capture", json={
+        "image_base64": b64_sky, "country_code": "SN", "city": "Dakar",
+        "lat": 14.6937, "lon": -17.4441, "date": "2027-02-07", "pitch_deg": -25.0,
+    })
+    assert r_fraud.status_code == 200
+    assert r_fraud.json()["accepted"] is False
+    assert r_fraud.json()["status"] == "rejected_screen_fraud"

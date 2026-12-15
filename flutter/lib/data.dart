@@ -924,4 +924,63 @@ class Api {
     final r = await http.get(buildUri('/observatory/region-zoom', q)).timeout(const Duration(seconds: 25));
     return _decode(r);
   }
+
+  static Future<Map<String, dynamic>> hilalCameraStatus({
+    required String countryCode,
+    DateTime? date,
+    double utcOffset = 0.0,
+  }) async {
+    final q = <String, String>{
+      'country_code': countryCode,
+      'utc_offset': '$utcOffset',
+    };
+    if (date != null) q['date'] = isoDate(date);
+    final r = await http.get(buildUri('/hilal-camera/status', q)).timeout(const Duration(seconds: 20));
+    return _decode(r);
+  }
+
+  static Future<Map<String, dynamic>> hilalCameraCapture({
+    required String imageBase64,
+    required String reporter,
+    required City city,
+    required DateTime date,
+    required double zoomLevel,
+    double? pitchDeg,
+    double clientScreenScore = 0.0,
+    bool isPro = false,
+    String lang = 'fr',
+  }) async {
+    final r = await http
+        .post(
+          buildUri('/hilal-camera/capture'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'image_base64': imageBase64,
+            'reporter': reporter,
+            'country_code': city.countryCode,
+            'city': city.name,
+            'lat': city.lat,
+            'lon': city.lon,
+            'utc_offset': city.tz,
+            'date': isoDate(date),
+            'zoom_level': zoomLevel,
+            'pitch_deg': pitchDeg,
+            'client_screen_score': clientScreenScore,
+            'is_pro': isPro,
+            'lang': lang,
+          }),
+        )
+        .timeout(const Duration(seconds: 30));
+    return _decode(r);
+  }
+
+  static Future<Map<String, dynamic>> hilalCameraCountryFeed({
+    required String countryCode,
+    int limit = 10,
+  }) async {
+    final r = await http
+        .get(buildUri('/hilal-camera/country-feed', {'country_code': countryCode, 'limit': '$limit'}))
+        .timeout(const Duration(seconds: 20));
+    return _decode(r);
+  }
 }
