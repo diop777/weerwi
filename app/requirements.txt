@@ -6,6 +6,8 @@ pydantic
 certifi
 tzdata
 fpdf2
+pillow
+numpy
 pytest
 psycopg2-binary
 sentry-sdk[fastapi]
