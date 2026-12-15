@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../admob_service.dart';
 import '../cosmic.dart';
+import '../data.dart';
 import '../i18n.dart';
 import '../services/pro_billing_service.dart';
 
@@ -485,6 +487,44 @@ class _WeerWiProPaywallModalState extends State<WeerWiProPaywallModal> {
                           style: const TextStyle(color: Colors.white54, fontSize: 11),
                         ),
                       ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  _tr(
+                    'Abonnement renouvelé automatiquement sauf annulation au moins 24 h avant la fin de la période en cours dans les réglages de votre compte App Store / Google Play.',
+                    'Subscription auto-renews unless canceled at least 24 hours before the end of the current period in your App Store / Google Play account settings.',
+                  ),
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.white38, fontSize: 9.5, height: 1.35),
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    InkWell(
+                      onTap: () => launchUrl(Uri.parse(Api.privacyUrl(widget.lang)), mode: LaunchMode.externalApplication),
+                      child: Text(
+                        _tr('Politique de confidentialité', 'Privacy Policy'),
+                        style: const TextStyle(
+                          color: kCyan,
+                          fontSize: 10.2,
+                          decoration: TextDecoration.underline,
+                        ),
+                      ),
+                    ),
+                    const Text('  •  ', style: TextStyle(color: Colors.white38, fontSize: 10)),
+                    InkWell(
+                      onTap: () => launchUrl(Uri.parse(Api.termsUrl(widget.lang)), mode: LaunchMode.externalApplication),
+                      child: Text(
+                        _tr('Conditions (EULA)', 'Terms of Use (EULA)'),
+                        style: const TextStyle(
+                          color: kCyan,
+                          fontSize: 10.2,
+                          decoration: TextDecoration.underline,
+                        ),
+                      ),
+                    ),
                   ],
                 ),
               ],

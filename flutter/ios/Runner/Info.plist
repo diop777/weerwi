@@ -12,6 +12,10 @@
 	<string>WeerWi uses your GPS location while using the app to compute exact lunar crescent visibility, prayer times, Qibla direction, nearby landmarks, and local weather alerts.</string>
 	<key>NSMotionUsageDescription</key>
 	<string>WeerWi uses device orientation sensors to point the Qibla compass accurately toward Makkah.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>WeerWi uses the rear camera in the Hilal Telescope Camera to let you photograph the lunar crescent in the outdoor sky.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>WeerWi saves verified Hilal photos and Prayer Times PDF sheets when you choose to export or share them.</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>GADApplicationIdentifier</key>
