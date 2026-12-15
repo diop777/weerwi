@@ -318,4 +318,66 @@ class PrayerReminderService {
     } catch (_) {}
     return count;
   }
+
+  /// Planifie automatiquement sur Android & iOS les 4 alertes intelligentes :
+  ///  - Vendredi (Joumou'a 08:30)
+  ///  - Fenêtre Ciel Ouest ouverte (Maghrib - 15 min les soirs de Hilal)
+  ///  - Suhoor (Fajr - 30 min) & Iftar (Maghrib) pendant Ramadan
+  ///  - Alerte Éclipse Solaire/Lunaire (Salat al-Kousouf)
+  static Future<int> scheduleSmartSpiritualNotifications({
+    required List<Map<String, dynamic>> items,
+    required double utcOffsetHours,
+  }) async {
+    if (kIsWeb || items.isEmpty) return 0;
+    await _ensureInitialized();
+    int count = 0;
+    try {
+      for (int id = 2101; id <= 2120; id++) {
+        await _plugin.cancel(id);
+      }
+      final nowUtc = DateTime.now().toUtc();
+      final offsetMin = (utcOffsetHours * 60.0).round();
+      const details = NotificationDetails(
+        android: AndroidNotificationDetails(
+          'weerwi_smart_spiritual_v1',
+          'WeerWi Alertes Spirituelles & Éclipses',
+          channelDescription: 'Joumou\'a, Fenêtre Hilal, Suhoor/Iftar Ramadan et Éclipses',
+          importance: Importance.high,
+          priority: Priority.high,
+          playSound: true,
+        ),
+        iOS: DarwinNotificationDetails(presentAlert: true, presentSound: true),
+      );
+      for (final item in items) {
+        final id = (item['id'] as num?)?.toInt() ?? (2101 + count);
+        final dateStr = (item['date'] as String?) ?? '';
+        final parsed = DateTime.tryParse(dateStr);
+        if (parsed == null) continue;
+        final h = (item['hour'] as num?)?.toInt() ?? 8;
+        final m = (item['minute'] as num?)?.toInt() ?? 30;
+        final title = (item['title'] as String?) ?? '';
+        final body = (item['body'] as String?) ?? '';
+        final payload = (item['payload'] as String?) ?? 'friday_guide';
+        if (title.isEmpty) continue;
+
+        final targetUtc = DateTime.utc(parsed.year, parsed.month, parsed.day, h, m)
+            .subtract(Duration(minutes: offsetMin));
+        if (!targetUtc.isAfter(nowUtc.add(const Duration(seconds: 15)))) {
+          continue;
+        }
+        await _plugin.zonedSchedule(
+          id,
+          title,
+          body,
+          tz.TZDateTime.from(targetUtc, tz.UTC),
+          details,
+          payload: payload,
+          androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+          uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime,
+        );
+        count++;
+      }
+    } catch (_) {}
+    return count;
+  }
 }

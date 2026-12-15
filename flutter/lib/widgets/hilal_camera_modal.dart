@@ -7,6 +7,7 @@ import '../cosmic.dart';
 import '../data.dart';
 import '../i18n.dart';
 import 'hilal_camera_bridge.dart';
+import 'smart_alerts_and_pro.dart';
 
 /// Caméra Télescope Hilal Ultra-Moderne (Zoom 1× à 30×, Réticule Astronomique,
 /// Coupure Anti-Écran en temps réel, Analyse IA & Diffusion Nationale par Pays).
@@ -610,6 +611,11 @@ class WeerWiHilalPhotoViewerModal extends StatelessWidget {
                       ),
                     ],
                   ),
+                ),
+                IconButton(
+                  tooltip: _tr('Partager sur WhatsApp', 'Share on WhatsApp'),
+                  onPressed: () => WeerWiViralShare.shareHilalPhoto(photoRecord, lang: lang),
+                  icon: const Icon(Icons.share_rounded, color: kGold, size: 20),
                 ),
                 IconButton(
                   onPressed: onClose,

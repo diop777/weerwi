@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:weerwi/i18n.dart';
 import 'package:weerwi/services/adhan_player.dart';
+import 'package:weerwi/services/pro_billing_service.dart';
 import 'package:weerwi/widgets/legal_and_account_sheets.dart';
 import 'package:weerwi/widgets/observatory_3d_screen.dart';
 import 'package:weerwi/widgets/observatory_country_and_sky.dart';
@@ -104,5 +105,15 @@ void main() {
     expect(normalizeMuezzinId('adhan'), 'adhan_makkah');
     expect(normalizeMuezzinId('adhan_cairo'), 'adhan_cairo');
     expect(findMuezzinById('adhan_aqsa').rawResource, 'adhan_aqsa');
+  });
+
+  test('WeerWiProBillingService activates and deactivates Pro entitlement reactively', () async {
+    await WeerWiProBillingService.deactivate();
+    expect(WeerWiProBillingService.isPro, isFalse);
+    await WeerWiProBillingService.activatePlan(WeerWiProBillingService.skuYearly);
+    expect(WeerWiProBillingService.isPro, isTrue);
+    expect(WeerWiProBillingService.activePlan, WeerWiProBillingService.skuYearly);
+    await WeerWiProBillingService.deactivate();
+    expect(WeerWiProBillingService.isPro, isFalse);
   });
 }

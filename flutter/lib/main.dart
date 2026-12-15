@@ -22,11 +22,14 @@ import 'prayer_notif.dart';
 import 'qibla_sensor.dart';
 import 'services/adhan_player.dart';
 import 'services/error_reporter.dart';
+import 'services/offline_30d_cache.dart';
 import 'services/pdf_exporter.dart';
+import 'services/pro_billing_service.dart';
 import 'services/push_client.dart';
 import 'widgets/hilal_camera_modal.dart';
 import 'widgets/legal_and_account_sheets.dart';
 import 'widgets/observatory_3d_screen.dart';
+import 'widgets/smart_alerts_and_pro.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -112,6 +115,8 @@ enum _PhoneModal {
   lunarMonthGuide,
   hilalCamera,
   hilalPhotoViewer,
+  smartAlertDetail,
+  proPaywall,
 }
 
 class HomeScreen extends StatefulWidget {
@@ -139,6 +144,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   bool _showNextLunarMonthInGuide = false;
   bool _isProUnlocked = false;
   Map<String, dynamic>? _activeHilalPhotoRecord;
+  Map<String, dynamic>? _smartAlertsData;
+  String _activeSmartAlertKind = 'friday';
 
   bool get _isEn => _lang != 'fr';
   String _tr(String fr, String en) => translateUi(_lang, fr, en);
@@ -334,15 +341,48 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     _initNativeSensorsAndPush();
     _loadPrayerSettings();
     _restoreSavedSession();
+    WeerWiProBillingService.init().then((_) {
+      if (!mounted) return;
+      AdMobService.adsDisabled = WeerWiProBillingService.isPro;
+      setState(() => _isProUnlocked = WeerWiProBillingService.isPro);
+    });
     PrayerReminderService.onNotificationTap = (payload) {
       if (!mounted) return;
       if (payload == 'lunar_month_guide') {
         final g = _lunarMonthGuideData ?? (_eveningData?['lunar_month_guide'] as Map<String, dynamic>?);
-        if (g != null) {
-          _openLunarMonthGuideWithAd(g);
-        }
+        if (g != null) _openLunarMonthGuideWithAd(g);
+      } else if (payload == 'friday_guide') {
+        _openSmartAlertWithAd('friday');
+      } else if (payload == 'eclipse_guide') {
+        _openSmartAlertWithAd('eclipse');
+      } else if (payload == 'ramadan_suhoor_iftar') {
+        _openSmartAlertWithAd('ramadan_suhoor_iftar');
+      } else if (payload == 'hilal_window_open') {
+        _openSmartAlertWithAd('hilal_window');
       }
     };
+  }
+
+  Future<void> _openSmartAlertWithAd(String kind) async {
+    final labels = {
+      'friday': _tr('Joumou’a', 'Jumu’ah'),
+      'eclipse': _tr('Éclipse', 'Eclipse'),
+      'ramadan_suhoor_iftar': _tr('Suhoor & Iftar', 'Suhoor & Iftar'),
+      'hilal_window': _tr('Ciel Ouest Hilal', 'West Sky Hilal'),
+    };
+    await AdMobService.showInterstitialThen(
+      context,
+      lang: _lang,
+      nextLabel: labels[kind] ?? 'WeerWi',
+      bypassCooldown: true,
+      onContinue: () {
+        if (!mounted) return;
+        setState(() {
+          _activeSmartAlertKind = kind;
+          _modal = _PhoneModal.smartAlertDetail;
+        });
+      },
+    );
   }
 
   Future<void> _openLunarMonthGuideWithAd(Map<String, dynamic> guide, {bool startOnNext = false}) async {
@@ -1237,10 +1277,12 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       }
       if (mounted) {
         final lmGuide = res['lunar_month_guide'] as Map<String, dynamic>?;
+        final smartAl = res['smart_alerts'] as Map<String, dynamic>?;
         setState(() {
           _eveningData = res;
           _offlineMode = isOfflineRes;
           if (lmGuide != null) _lunarMonthGuideData = lmGuide;
+          if (smartAl != null) _smartAlertsData = smartAl;
         });
         if (lmGuide != null) {
           final sched = ((lmGuide['scheduled_notifications'] as List?) ?? const []).cast<Map<String, dynamic>>();
@@ -1251,6 +1293,21 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             ));
           }
         }
+        if (smartAl != null) {
+          final schedSmart = ((smartAl['scheduled_notifications'] as List?) ?? const []).cast<Map<String, dynamic>>();
+          if (schedSmart.isNotEmpty) {
+            unawaited(PrayerReminderService.scheduleSmartSpiritualNotifications(
+              items: schedSmart,
+              utcOffsetHours: _city.tz,
+            ));
+          }
+        }
+        unawaited(Offline30DayCache.sync30Days(
+          city: _city,
+          prayerMethod: _prayerMethod,
+          lunarMonthGuide: lmGuide,
+          smartAlerts: smartAl,
+        ));
       }
       final prayersMap = (res['prayers'] as Map<String, dynamic>?) ?? {};
       if (prayersMap.isNotEmpty) {
@@ -2566,6 +2623,32 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                 onClose: () => setState(() => _modal = _PhoneModal.none),
               )
             : const SizedBox.shrink();
+        break;
+      case _PhoneModal.smartAlertDetail:
+        final sa = _smartAlertsData ?? (_eveningData?['smart_alerts'] as Map<String, dynamic>?);
+        content = sa != null
+            ? WeerWiSmartAlertDetailModal(
+                alertKind: _activeSmartAlertKind,
+                smartAlerts: sa,
+                cityName: _city.name,
+                lang: _lang,
+                onClose: () => setState(() => _modal = _PhoneModal.none),
+                onOpenTelescope: _isHilalCameraAvailable(_eveningData)
+                    ? () => setState(() => _modal = _PhoneModal.hilalCamera)
+                    : null,
+              )
+            : const SizedBox.shrink();
+        break;
+      case _PhoneModal.proPaywall:
+        content = WeerWiProPaywallModal(
+          lang: _lang,
+          onClose: () => setState(() => _modal = _PhoneModal.none),
+          onProChanged: () {
+            if (mounted) {
+              setState(() => _isProUnlocked = WeerWiProBillingService.isPro);
+            }
+          },
+        );
         break;
       case _PhoneModal.qiblaMapFullScreen:
         return Positioned.fill(
@@ -6720,6 +6803,14 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             const SizedBox(height: 12),
             _buildLunarMonthNotificationTeaserCard(d['lunar_month_guide'] as Map<String, dynamic>),
           ],
+          if (d['smart_alerts'] is Map<String, dynamic>) ...[
+            const SizedBox(height: 9),
+            WeerWiSmartAlertChipsBar(
+              smartAlerts: d['smart_alerts'] as Map<String, dynamic>,
+              lang: _lang,
+              onSelectAlert: _openSmartAlertWithAd,
+            ),
+          ],
           const SizedBox(height: 14),
           _buildSunMoonTimesBar(d),
           if (d['prayers'] != null) ...[
@@ -6932,7 +7023,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                 const SizedBox(width: 8),
                 InkWell(
                   borderRadius: BorderRadius.circular(14),
-                  onTap: () => setState(() => _isProUnlocked = !_isProUnlocked),
+                  onTap: () => setState(() => _modal = _PhoneModal.proPaywall),
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
                     decoration: BoxDecoration(
@@ -7129,6 +7220,11 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                       ),
                     ],
                   ),
+                ),
+                IconButton(
+                  tooltip: _tr('Partager sur WhatsApp', 'Share on WhatsApp'),
+                  onPressed: () => WeerWiViralShare.shareLunarMonthGuide(g, lang: _lang),
+                  icon: const Icon(Icons.share_rounded, color: kGold, size: 20),
                 ),
                 IconButton(
                   onPressed: () => setState(() => _modal = _PhoneModal.none),

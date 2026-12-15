@@ -460,3 +460,26 @@ def test_hilal_telescope_camera_anti_fraud_detection_and_country_broadcast():
     assert r_fraud.status_code == 200
     assert r_fraud.json()["accepted"] is False
     assert r_fraud.json()["status"] == "rejected_screen_fraud"
+
+
+def test_smart_alerts_friday_hilal_ramadan_and_eclipses():
+    # 1. Endpoint /smart-alerts complet (Joumou'a, Hilal, Ramadan Suhoor/Iftar, Éclipse NASA DE421)
+    r = client.get("/smart-alerts?lat=14.6937&lon=-17.4441&date=2026-12-15&utc_offset=0&country_code=SN&city=Dakar&lang=fr")
+    assert r.status_code == 200
+    sa = r.json()
+    assert sa["friday"]["hadith_source"]
+    assert len(sa["friday"]["checklist"]) >= 4
+    assert sa["hilal_window"]["sunset"]
+    assert sa["ramadan_suhoor_iftar"]["iftar_dua_ar"]
+    assert sa["eclipse"]["available"] is True
+    assert sa["eclipse"]["date"]
+    assert len(sa["scheduled_notifications"]) >= 1
+
+    # 2. Pendant Ramadan (ex: 15 février 2027) -> Suhoor & Iftar activés et programmés automatiquement
+    r_ram = client.get("/smart-alerts?lat=14.6937&lon=-17.4441&date=2027-02-15&utc_offset=0&country_code=SN&city=Dakar&lang=fr")
+    assert r_ram.status_code == 200
+    sram = r_ram.json()
+    assert sram["ramadan_suhoor_iftar"]["is_ramadan_now"] is True
+    assert sram["priority_kind"] == "ramadan_suhoor_iftar"
+    payloads = {n["payload"] for n in sram["scheduled_notifications"]}
+    assert "ramadan_suhoor_iftar" in payloads

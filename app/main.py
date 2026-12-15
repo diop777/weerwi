@@ -24,6 +24,7 @@ import notif_i18n
 import prayer_pdf
 import push_service
 import security
+import spiritual_alerts
 from routers import hilal_camera as hilal_camera_router
 from routers import legal as legal_router
 from routers import observatory_3d as observatory_3d_router
@@ -1610,7 +1611,47 @@ async def moon(req: MoonRequest):
     cc_eff = (req.country_code or "SN").strip().upper()
     rep["hilal_camera_window"] = await asyncio.to_thread(hilal_vision.compute_ramadan_camera_window, d, off)
     rep["country_hilal_photos"] = await asyncio.to_thread(db.list_hilal_photos, cc_eff, 5)
+    rep["smart_alerts"] = await asyncio.to_thread(
+        spiritual_alerts.compute_smart_alerts_bundle,
+        lat=req.latitude,
+        lon=req.longitude,
+        d=d,
+        off=off,
+        country_code=cc_eff,
+        city=rep.get("city") or cc_eff,
+        evening_report=rep,
+        lunar_guide=rep["lunar_month_guide"],
+        lang=resolved_lang,
+    )
     return rep
+
+
+@app.get("/smart-alerts")
+async def smart_alerts_endpoint(
+    lat: float = Query(14.6937),
+    lon: float = Query(-17.4441),
+    date: Optional[str] = None,
+    utc_offset: Optional[float] = None,
+    country_code: str = Query("SN"),
+    city: str = Query("Dakar"),
+    lang: Optional[str] = Query("fr"),
+):
+    """Alertes spirituelles & astronomiques automatiques : Joumou'a, Fenêtre Hilal, Suhoor/Iftar Ramadan, Éclipses."""
+    d = _parse_date(date)
+    off = _offset(utc_offset, lon)
+    resolved_lang = astro.resolve_lang(lang, country_code)
+    ev = await asyncio.to_thread(astro.evening_report, lat, lon, d, off, resolved_lang, "auto", country_code)
+    return await asyncio.to_thread(
+        spiritual_alerts.compute_smart_alerts_bundle,
+        lat=lat,
+        lon=lon,
+        d=d,
+        off=off,
+        country_code=country_code.upper(),
+        city=city,
+        evening_report=ev,
+        lang=resolved_lang,
+    )
 
 
 @app.get("/lunar-month/guide")
