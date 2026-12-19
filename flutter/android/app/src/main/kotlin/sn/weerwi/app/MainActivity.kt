@@ -1,4 +1,4 @@
-package com.weerwi.app
+package sn.weerwi.app
 
 import io.flutter.embedding.android.FlutterActivity
 
